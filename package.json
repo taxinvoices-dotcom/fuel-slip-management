@@ -20,7 +20,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.scripts.json && npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "db:migrate": "tsx scripts/db-migrate.ts",
-    "db:seed": "tsx scripts/db-seed.ts",
+    "db:seed": "tsx scripts/seed-dev.ts",
+    "db:seed:perf": "tsx scripts/seed-perf.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky"
