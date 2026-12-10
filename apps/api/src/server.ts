@@ -6,6 +6,7 @@ import pino from 'pino';
 import { createApp } from './app.ts';
 import { loadEnvOrExit } from './config/env.ts';
 import { createPool } from './db/pool.ts';
+import { createSession } from './modules/auth/session.ts';
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env');
 
@@ -46,6 +47,15 @@ function start(): void {
   }
 
   const pool = createPool(config.databaseUrl);
+  const sessions = createSession(pool, {
+    sessionSecret: config.sessionSecret,
+    cookieName: config.session.cookieName,
+    secureCookie: config.session.secureCookie,
+    driverIdleMs: config.session.driverIdleMs,
+    driverAbsoluteMs: config.session.driverAbsoluteMs,
+    staffIdleMs: config.session.staffIdleMs,
+    staffAbsoluteMs: config.session.staffAbsoluteMs,
+  });
 
   // WHY: Postgres reports a dropped idle connection as an error event. With no listener,
   // Node exits. The process has to stay up so /readyz can answer 503 while the database is down.
@@ -59,6 +69,7 @@ function start(): void {
     captureException: (error) => {
       void captureException(error);
     },
+    session: sessions.handle,
   });
 
   const server = app.listen(config.port, () => {
@@ -71,7 +82,16 @@ function start(): void {
       return;
     }
     shuttingDown = true;
-    shutdownServer({ signal, server, pool, logger, exit: (code) => process.exit(code) });
+    shutdownServer({
+      signal,
+      server,
+      pool,
+      logger,
+      exit: (code) => process.exit(code),
+      beforeEnd: () => {
+        sessions.close();
+      },
+    });
   };
 
   // WHY: a Linux deploy stops the process with SIGTERM, and that handler closes the pool.
@@ -101,8 +121,9 @@ export function shutdownServer(options: {
   pool: EndablePool;
   logger: Pick<Logger, 'info' | 'error' | 'flush'>;
   exit: (code: number) => void;
+  beforeEnd?: () => void;
 }): void {
-  const { signal, server, pool, logger, exit } = options;
+  const { signal, server, pool, logger, exit, beforeEnd } = options;
 
   const finish = (code: number): void => {
     // WHY: pino writes asynchronously. Exiting immediately would drop the shutdown line,
@@ -120,6 +141,7 @@ export function shutdownServer(options: {
   }, 10_000);
 
   server.close((closeError) => {
+    beforeEnd?.();
     pool
       .end()
       .then(() => {

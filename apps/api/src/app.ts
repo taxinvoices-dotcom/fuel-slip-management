@@ -16,6 +16,7 @@ export type AppDeps = {
   db: Queryable;
   logger: Logger;
   captureException?: (error: unknown) => void;
+  session?: RequestHandler;
   mount?: (app: Express) => void;
 };
 
@@ -140,6 +141,12 @@ export function createApp(deps: AppDeps): Express {
       })
       .catch(next);
   });
+
+  // WHY: health checks stay in front of the session store. A database that can answer SELECT 1
+  // must not be marked down because the session table is busy.
+  if (deps.session) {
+    app.use(deps.session);
+  }
 
   deps.mount?.(app);
 

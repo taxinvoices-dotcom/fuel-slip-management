@@ -1,0 +1,148 @@
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import express, { type Express } from 'express';
+import { Pool } from 'pg';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runMigrations } from '../src/db/migrate.ts';
+import {
+  createSessionStore,
+  destroyAllSessionsForUser,
+  enforceSessionLifetime,
+  establishLoginSession,
+  sessionMiddleware,
+  type SessionSettings,
+} from '../src/modules/auth/session.ts';
+
+const USER_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_ID = '22222222-2222-4222-8222-222222222222';
+const KEPT_ID = '33333333-3333-4333-8333-333333333333';
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+
+const settings: SessionSettings = {
+  sessionSecret: 'test-only-session-secret-change-me-32ch',
+  cookieName: 'fsid',
+  secureCookie: false,
+  driverIdleMs: 12 * HOUR,
+  driverAbsoluteMs: 7 * 24 * HOUR,
+  staffIdleMs: 30 * MINUTE,
+  staffAbsoluteMs: 8 * HOUR,
+};
+
+describe('sessions', () => {
+  let container: StartedPostgreSqlContainer;
+  let pool: Pool;
+  let app: Express;
+  let closeStore: (() => void) | undefined;
+  const clock = { now: Date.now() };
+
+  beforeAll(async () => {
+    container = await new PostgreSqlContainer('postgres:16').start();
+    await runMigrations(container.getConnectionUri(), 'up');
+    pool = new Pool({ connectionString: container.getConnectionUri() });
+    const store = createSessionStore(pool);
+    closeStore = () => {
+      store.close();
+    };
+    app = express();
+    app.use(express.json());
+    app.use(sessionMiddleware(store, settings));
+    app.use(enforceSessionLifetime(settings, () => clock.now));
+    app.post('/start', (req, res) => {
+      req.session.lastSeen = clock.now;
+      res.json({ id: req.sessionID });
+    });
+    app.post('/login/:role', async (req, res) => {
+      const role = req.params.role;
+      if (role !== 'driver' && role !== 'finance') {
+        res.status(400).end();
+        return;
+      }
+      const before = req.sessionID;
+      const id = req.header('x-user-id') ?? USER_ID;
+      await establishLoginSession(req, { id, role }, clock.now);
+      res.json({ before, after: req.sessionID });
+    });
+    app.get('/me', (req, res) => {
+      if (!req.session.user) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+      res.json(req.session.user);
+    });
+  }, 180_000);
+
+  afterAll(async () => {
+    closeStore?.();
+    await pool.end();
+    await container.stop();
+  });
+
+  it('changes the session id when a login is stored', async () => {
+    const agent = request.agent(app);
+    const started = await agent.post('/start');
+    const loggedIn = await agent.post('/login/finance');
+    expect(loggedIn.body.before).toBe(started.body.id);
+    expect(loggedIn.body.after).not.toBe(started.body.id);
+    const setCookie = loggedIn.headers['set-cookie'];
+    const cookie = Array.isArray(setCookie) ? setCookie.join(';') : '';
+    expect(cookie).toContain('fsid=');
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('SameSite=Lax');
+    expect(cookie).toContain('Path=/');
+    const me = await agent.get('/me');
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ id: USER_ID, role: 'finance' });
+  });
+
+  it('rejects an idle staff session and keeps a driver inside twelve hours', async () => {
+    const staff = request.agent(app);
+    await staff.post('/login/finance');
+    clock.now += 31 * MINUTE;
+    const staffMe = await staff.get('/me');
+    expect(staffMe.status).toBe(401);
+    expect(staffMe.body.error.code).toBe('SESSION_EXPIRED');
+
+    const driver = request.agent(app);
+    await driver.post('/login/driver');
+    const driverMe = await driver.get('/me');
+    expect(driverMe.status).toBe(200);
+    clock.now += 12 * HOUR + 1;
+    const driverLater = await driver.get('/me');
+    expect(driverLater.status).toBe(401);
+  });
+
+  it('rejects a session past the absolute lifetime', async () => {
+    const staff = request.agent(app);
+    await staff.post('/login/finance');
+    clock.now += 8 * HOUR + MINUTE;
+    const staffMe = await staff.get('/me');
+    expect(staffMe.status).toBe(401);
+
+    const driver = request.agent(app);
+    await driver.post('/login/driver');
+    clock.now += 7 * 24 * HOUR + MINUTE;
+    const driverMe = await driver.get('/me');
+    expect(driverMe.status).toBe(401);
+  });
+
+  it('deletes every active session for one user', async () => {
+    const first = request.agent(app);
+    const second = request.agent(app);
+    await first.post('/login/driver').set('x-user-id', OTHER_ID);
+    await second.post('/login/driver').set('x-user-id', KEPT_ID);
+    const before = await pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "session" WHERE sess->'user'->>'id' = $1`,
+      [OTHER_ID],
+    );
+    expect(before.rows[0]?.n).toBe(1);
+    await destroyAllSessionsForUser(pool, OTHER_ID);
+    const after = await pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "session" WHERE sess->'user'->>'id' = $1`,
+      [OTHER_ID],
+    );
+    expect(after.rows[0]?.n).toBe(0);
+    expect((await first.get('/me')).status).toBe(401);
+    expect((await second.get('/me')).status).toBe(200);
+  });
+});

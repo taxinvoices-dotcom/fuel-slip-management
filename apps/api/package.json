@@ -8,15 +8,17 @@
     "start": "node src/server.ts",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "node ../../scripts/run-node-tests.mjs api test/app.test.ts test/env.test.ts test/shutdown.test.ts test/query.test.ts test/password.test.ts ../../scripts/seed.test.ts && vitest run"
+    "test": "node ../../scripts/run-node-tests.mjs api test/app.test.ts test/env.test.ts test/shutdown.test.ts test/query.test.ts test/password.test.ts test/session-cookie.test.ts ../../scripts/seed.test.ts && vitest run"
   },
   "dependencies": {
     "@fsms/shared": "*",
     "@sentry/node": "^9.42.0",
     "argon2": "^0.45.2",
     "compression": "^1.8.1",
+    "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.6.1",
     "express": "^4.21.2",
+    "express-session": "^1.19.0",
     "helmet": "^8.1.0",
     "node-pg-migrate": "^9.0.1",
     "pg": "^8.16.3",
@@ -28,6 +30,7 @@
     "@testcontainers/postgresql": "^12.2.2",
     "@types/compression": "^1.8.1",
     "@types/express": "^4.17.23",
+    "@types/express-session": "^1.19.0",
     "@types/pg": "^8.15.5",
     "@types/supertest": "^6.0.3",
     "supertest": "^7.1.4",

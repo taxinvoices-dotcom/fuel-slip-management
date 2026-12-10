@@ -19,6 +19,8 @@ const indexNames = [
   'audit_log_actor_idx',
   'audit_log_at_idx',
   'notification_outbox_pending_idx',
+  'session_expire_idx',
+  'session_user_id_idx',
 ];
 
 /**
@@ -171,6 +173,10 @@ describe('fuel slip schema', () => {
       await expectSqlState(client.query(`UPDATE audit_log SET action = 'rewrite'`), '42501');
       await expectSqlState(client.query(`DELETE FROM audit_log`), '42501');
       await expectSqlState(client.query(`DELETE FROM fuel_slips`), '42501');
+      await client.query(
+        `INSERT INTO "session" (sid, sess, expire) VALUES ('sid-1', '{"cookie":{}}', now())`,
+      );
+      await client.query(`DELETE FROM "session" WHERE sid = 'sid-1'`);
     });
   });
 

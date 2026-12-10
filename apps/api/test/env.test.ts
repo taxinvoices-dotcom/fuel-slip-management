@@ -26,6 +26,14 @@ describe('parseEnv', () => {
     assert.equal(config.weekStartsOn, 1);
     assert.equal(config.retentionYears, 5);
     assert.equal(config.timeZone, 'Africa/Johannesburg');
+    assert.equal(config.session.cookieName, 'fsid');
+    assert.equal(config.session.secureCookie, false);
+    assert.equal(config.session.driverIdleMs, 12 * 60 * 60 * 1000);
+    assert.equal(config.session.staffIdleMs, 30 * 60 * 1000);
+    assert.equal(config.session.staffAbsoluteMs, 8 * 60 * 60 * 1000);
+    const production = parseEnv({ ...validEnv, NODE_ENV: 'production' });
+    assert.equal(production.session.cookieName, '__Host-fsid');
+    assert.equal(production.session.secureCookie, true);
     assert.throws(() => {
       (config as { port: number }).port = 1;
     });
