@@ -13,7 +13,7 @@ describe('money', () => {
   it('adds tenths exactly', () => {
     // WHY: this is the case floating point gets wrong. 0.10 + 0.20 must be 0.30.
     const sum = money.add(money.parse('0.10'), money.parse('0.20'));
-    assert.equal(sum, 30n);
+    assert.equal(sum, money.parse('0.30'));
     assert.equal(money.format(sum), 'R 0.30');
   });
 
