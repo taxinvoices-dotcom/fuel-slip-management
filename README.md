@@ -48,7 +48,21 @@ npm run build
 
 `npm test` runs the shared money tests, the API tests, and the web tests. Money is integer cents, never a floating-point number. `0.10 + 0.20` is `0.30`. The API tests check health responses and the database rules for slips. The web tests check that the login page renders and that an API error becomes an `ApiError`.
 
-`npm run db:migrate` applies the SQL migrations. `npm run db:migrate down` reverses them. `npm run db:seed` is wired up and currently reports that there is no seed data yet.
+`npm run db:migrate` applies the SQL migrations. `npm run db:migrate down` reverses them. Seed commands are in the next section. The API tests also check the seed counts and that seeding stops when `NODE_ENV` is `production`.
+
+## Seed data
+
+Both seed commands refuse to run when `NODE_ENV` is `production`.
+
+`npm run db:seed` loads a small development set: 1 admin, 2 finance users, 12 drivers, 10 vehicles with South African registrations such as `CA 123-456`, 300 slips over the last 90 days, and 3 Engen credit entries. Amounts fall between R150 and R1500, with petrol and diesel and a few queried and verified slips. Photo keys are placeholders. The command prints the dev login emails and the shared password. Passwords are stored with the same Argon2id hash the API uses. Running it again leaves the existing rows in place.
+
+`npm run db:seed:perf` loads the speed-test set. It inserts 200 drivers and 150 vehicles, then one `INSERT ... SELECT` from `generate_series` for the slips, then `ANALYZE`. The default is 500,000 slips spread over four years. Dates are weighted toward weekdays and daytime in Africa/Johannesburg. Pass a count to insert fewer rows:
+
+```powershell
+npm run db:seed:perf -- 500000
+```
+
+This command is separate so a normal seed does not load half a million rows. Running it again leaves the existing rows in place.
 
 ## Folder map
 
@@ -68,7 +82,7 @@ apps/web/                 browser workspace
   src/lib/                browser helpers
 packages/shared/          Money helper, zod request schemas, shared types
 docs/                     design notes
-scripts/                  database commands
+scripts/                  database commands and seed scripts
 .github/workflows/        CI workflows
 .cursor/rules/            rules Cursor applies to later edits
 ```

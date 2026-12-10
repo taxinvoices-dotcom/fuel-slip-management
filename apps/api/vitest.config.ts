@@ -2,9 +2,9 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    // WHY: these files start a Postgres container. The Node test runner also scans this folder,
-    // so only these files are handed to Vitest and the container is not started by the other runner.
-    include: ['test/schema.test.ts', 'test/db.test.ts'],
+    // WHY: these files start a Postgres container. The Node test runner also scans this
+    // folder, so only these files are handed to Vitest and the container is not started twice.
+    include: ['test/schema.test.ts', 'test/db.test.ts', 'test/seed.test.ts'],
     fileParallelism: false,
     testTimeout: 180_000,
     hookTimeout: 180_000,

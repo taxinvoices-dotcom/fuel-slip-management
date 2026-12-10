@@ -5,6 +5,8 @@
     "test/schema.test.ts",
     "test/db.test.ts",
     "test/query.test.ts",
+    "test/password.test.ts",
+    "test/seed.test.ts",
     "vitest.config.ts"
   ]
 }
