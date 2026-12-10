@@ -4,10 +4,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reportName = process.argv[2];
-const target = process.argv[3];
+// WHY: a caller can pass one directory or a list of files. The schema tests use Vitest in the
+// same test folder, and the Node runner would load that file and fail on the Vitest import.
+const targets = process.argv.slice(3);
 
-if (reportName === undefined || target === undefined) {
-  console.error('Usage: run-node-tests.mjs <report-name> <test-path>');
+if (reportName === undefined || targets.length === 0) {
+  console.error('Usage: run-node-tests.mjs <report-name> <test-path> [more paths]');
   process.exit(1);
 }
 
@@ -26,7 +28,7 @@ const child = spawnSync(
     '--test-reporter=junit',
     '--test-reporter-destination=stdout',
     `--test-reporter-destination=${resolve(resultsDir, `${reportName}.xml`)}`,
-    target,
+    ...targets,
   ],
   { stdio: 'inherit' },
 );
