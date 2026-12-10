@@ -8,7 +8,7 @@
     "start": "node src/server.ts",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "node ../../scripts/run-node-tests.mjs api test/app.test.ts test/env.test.ts test/shutdown.test.ts && vitest run"
+    "test": "node ../../scripts/run-node-tests.mjs api test/app.test.ts test/env.test.ts test/shutdown.test.ts test/query.test.ts && vitest run"
   },
   "dependencies": {
     "@fsms/shared": "*",
