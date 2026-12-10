@@ -34,6 +34,26 @@ const envSchema = z.object({
   WEEK_STARTS_ON: z.coerce.number().int().min(0).max(6).default(1),
   RETENTION_YEARS: z.coerce.number().int().min(1).max(100).default(5),
   TZ: z.string().min(1).default('Africa/Johannesburg'),
+  DRIVER_SESSION_IDLE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(12 * 60 * 60 * 1000),
+  DRIVER_SESSION_ABSOLUTE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(7 * 24 * 60 * 60 * 1000),
+  STAFF_SESSION_IDLE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30 * 60 * 1000),
+  STAFF_SESSION_ABSOLUTE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(8 * 60 * 60 * 1000),
 });
 
 export type AppConfig = Readonly<{
@@ -62,6 +82,14 @@ export type AppConfig = Readonly<{
   weekStartsOn: number;
   retentionYears: number;
   timeZone: string;
+  session: Readonly<{
+    cookieName: string;
+    secureCookie: boolean;
+    driverIdleMs: number;
+    driverAbsoluteMs: number;
+    staffIdleMs: number;
+    staffAbsoluteMs: number;
+  }>;
 }>;
 
 export class EnvError extends Error {
@@ -119,6 +147,14 @@ export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
     weekStartsOn: value.WEEK_STARTS_ON,
     retentionYears: value.RETENTION_YEARS,
     timeZone: value.TZ,
+    session: Object.freeze({
+      cookieName: value.NODE_ENV === 'production' ? '__Host-fsid' : 'fsid',
+      secureCookie: value.NODE_ENV === 'production',
+      driverIdleMs: value.DRIVER_SESSION_IDLE_MS,
+      driverAbsoluteMs: value.DRIVER_SESSION_ABSOLUTE_MS,
+      staffIdleMs: value.STAFF_SESSION_IDLE_MS,
+      staffAbsoluteMs: value.STAFF_SESSION_ABSOLUTE_MS,
+    }),
   });
 }
 

@@ -2,10 +2,13 @@
   "extends": "../../tsconfig.base.json",
   "include": [
     "src/**/*.ts",
+    "src/**/*.d.ts",
     "test/schema.test.ts",
     "test/db.test.ts",
     "test/query.test.ts",
     "test/password.test.ts",
+    "test/session-cookie.test.ts",
+    "test/session.test.ts",
     "test/seed.test.ts",
     "vitest.config.ts"
   ]
