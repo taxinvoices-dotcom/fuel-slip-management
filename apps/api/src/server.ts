@@ -11,8 +11,11 @@ const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env'
 
 // WHY: one .env at the repository root feeds both Docker Compose and this process.
 // Loading it from the file location, not the shell's current directory, keeps `npm run dev`
-// working when the workspace starts inside apps/api.
-loadDotenv({ path: envPath });
+// working when the workspace starts inside apps/api. A test sets FSMS_SKIP_DOTENV and passes
+// its own values, so this process must not open a private .env that CI does not have.
+if (process.env.FSMS_SKIP_DOTENV !== '1') {
+  loadDotenv({ path: envPath });
+}
 
 const config = loadEnvOrExit();
 const logger = pino({ level: config.nodeEnv === 'production' ? 'info' : 'debug' });

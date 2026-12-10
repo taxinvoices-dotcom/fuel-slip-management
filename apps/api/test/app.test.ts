@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { config as loadDotenv } from 'dotenv';
 import { Pool } from 'pg';
 import pino from 'pino';
 import request from 'supertest';
 import { createApp, type Queryable } from '../src/app.ts';
 import { AppError } from '../src/lib/errors.ts';
 
-loadDotenv({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env') });
-
 const logger = pino({ level: 'silent' });
+
+/**
+ * WHY: the readiness check has to open a real database, and that address must not come from
+ * a private .env. CI sets DATABASE_URL. Every other machine uses the public Compose dummy,
+ * so the test does the same work with or without a developer's env file.
+ */
+function readinessDatabaseUrl(): string {
+  const configured = process.env.DATABASE_URL;
+  if (configured !== undefined && configured.length > 0) {
+    return configured;
+  }
+  return 'postgresql://fsms:fsms_dev_password@localhost:5432/fsms';
+}
 
 function appWith(db: Queryable, captureException?: (error: unknown) => void) {
   return createApp({
@@ -37,10 +45,12 @@ describe('health', () => {
   });
 
   it('returns ok from /readyz when the database answers', async () => {
-    const databaseUrl = process.env.DATABASE_URL;
-    assert.ok(databaseUrl, 'DATABASE_URL is required for the readiness test');
-    const pool = new Pool({ connectionString: databaseUrl });
+    const pool = new Pool({ connectionString: readinessDatabaseUrl() });
     try {
+      // WHY: the first connection to a local database can take longer than the one-second
+      // readiness budget. Opening it here leaves an idle connection, so /readyz measures the
+      // query rather than the time spent finding Postgres.
+      await pool.query('SELECT 1');
       const response = await request(appWith(pool)).get('/readyz');
       assert.equal(response.status, 200);
       assert.equal(response.body.status, 'ok');

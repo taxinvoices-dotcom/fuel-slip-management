@@ -46,9 +46,9 @@ npm run typecheck
 npm run build
 ```
 
-`npm test` runs the shared money tests and the web tests. Money is integer cents, never a floating-point number. `0.10 + 0.20` is `0.30`. The web tests check that the login page renders and that an API error becomes an `ApiError`.
+`npm test` runs the shared money tests, the API tests, and the web tests. Money is integer cents, never a floating-point number. `0.10 + 0.20` is `0.30`. The API tests check health responses and the database rules for slips. The web tests check that the login page renders and that an API error becomes an `ApiError`.
 
-`npm run db:migrate` and `npm run db:seed` are wired up and currently report that there is no schema yet.
+`npm run db:migrate` applies the SQL migrations. `npm run db:migrate down` reverses them. `npm run db:seed` is wired up and currently reports that there is no seed data yet.
 
 ## Folder map
 
