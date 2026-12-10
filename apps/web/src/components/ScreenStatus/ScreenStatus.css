@@ -1,0 +1,27 @@
+.screen-status {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.screen-status__offline,
+.screen-status__error,
+.screen-status__empty {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-2);
+}
+
+.screen-status__offline {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.screen-status__error {
+  color: var(--color-danger);
+  background: var(--color-surface);
+  border: 1px solid var(--color-danger);
+}
+
+.screen-status__empty {
+  color: var(--color-muted);
+}

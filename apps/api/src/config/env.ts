@@ -1,0 +1,140 @@
+import { z } from 'zod';
+
+const emptyAsUndefined = (value: unknown) => (value === '' ? undefined : value);
+
+/**
+ * WHY: process.env is a bag of strings, and a missing or short secret must stop the process
+ * before a driver can upload. Parsing once at startup turns that into a typed value.
+ * Unknown variables are ignored because the operating system and Docker add their own.
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  DATABASE_URL: z
+    .string()
+    .min(1)
+    .refine((value) => value.startsWith('postgres://') || value.startsWith('postgresql://'), {
+      message: 'must be a postgres URL',
+    }),
+  SESSION_SECRET: z.string().min(32),
+  APP_ORIGIN: z.string().url(),
+  S3_ENDPOINT: z.string().url(),
+  S3_REGION: z.string().min(1),
+  S3_BUCKET: z.string().min(1),
+  S3_ACCESS_KEY: z.string().min(1),
+  S3_SECRET_KEY: z.string().min(1),
+  EMAIL_PROVIDER: z.enum(['smtp', 'resend', 'ses']).default('smtp'),
+  SMTP_HOST: z.string().min(1),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535),
+  SMTP_USER: z.preprocess(emptyAsUndefined, z.string().optional()),
+  SMTP_PASSWORD: z.preprocess(emptyAsUndefined, z.string().optional()),
+  SMTP_FROM: z.string().min(1),
+  RESEND_API_KEY: z.preprocess(emptyAsUndefined, z.string().optional()),
+  SENTRY_DSN: z.preprocess(emptyAsUndefined, z.string().url().optional()),
+  WEEK_STARTS_ON: z.coerce.number().int().min(0).max(6).default(1),
+  RETENTION_YEARS: z.coerce.number().int().min(1).max(100).default(5),
+  TZ: z.string().min(1).default('Africa/Johannesburg'),
+});
+
+export type AppConfig = Readonly<{
+  nodeEnv: 'development' | 'test' | 'production';
+  port: number;
+  databaseUrl: string;
+  sessionSecret: string;
+  appOrigin: string;
+  s3: Readonly<{
+    endpoint: string;
+    region: string;
+    bucket: string;
+    accessKey: string;
+    secretKey: string;
+  }>;
+  email: Readonly<{
+    provider: 'smtp' | 'resend' | 'ses';
+    smtpHost: string;
+    smtpPort: number;
+    smtpUser?: string;
+    smtpPassword?: string;
+    from: string;
+    resendApiKey?: string;
+  }>;
+  sentryDsn?: string;
+  weekStartsOn: number;
+  retentionYears: number;
+  timeZone: string;
+}>;
+
+export class EnvError extends Error {
+  readonly names: readonly string[];
+
+  constructor(names: readonly string[]) {
+    super(`Invalid environment: ${names.join(', ')}`);
+    this.name = 'EnvError';
+    this.names = names;
+  }
+}
+
+/**
+ * WHY: Zod's own error text can include the rejected value. A short secret or a database
+ * password must never be printed. Only the variable names are returned.
+ */
+export function invalidEnvNames(error: z.ZodError): string[] {
+  const names = error.issues.map((issue) => {
+    const key = issue.path[0];
+    return typeof key === 'string' ? key : 'environment';
+  });
+  return [...new Set(names)];
+}
+
+export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    throw new EnvError(invalidEnvNames(parsed.error));
+  }
+
+  const value = parsed.data;
+  return Object.freeze({
+    nodeEnv: value.NODE_ENV,
+    port: value.PORT,
+    databaseUrl: value.DATABASE_URL,
+    sessionSecret: value.SESSION_SECRET,
+    appOrigin: value.APP_ORIGIN,
+    s3: Object.freeze({
+      endpoint: value.S3_ENDPOINT,
+      region: value.S3_REGION,
+      bucket: value.S3_BUCKET,
+      accessKey: value.S3_ACCESS_KEY,
+      secretKey: value.S3_SECRET_KEY,
+    }),
+    email: Object.freeze({
+      provider: value.EMAIL_PROVIDER,
+      smtpHost: value.SMTP_HOST,
+      smtpPort: value.SMTP_PORT,
+      smtpUser: value.SMTP_USER,
+      smtpPassword: value.SMTP_PASSWORD,
+      from: value.SMTP_FROM,
+      resendApiKey: value.RESEND_API_KEY,
+    }),
+    sentryDsn: value.SENTRY_DSN,
+    weekStartsOn: value.WEEK_STARTS_ON,
+    retentionYears: value.RETENTION_YEARS,
+    timeZone: value.TZ,
+  });
+}
+
+/**
+ * WHY: the server must refuse to listen when configuration is wrong. Exiting here is safer
+ * than failing on the first upload, and the message names the variables without their values.
+ */
+export function loadEnvOrExit(source: NodeJS.ProcessEnv = process.env): AppConfig {
+  try {
+    return parseEnv(source);
+  } catch (error) {
+    if (error instanceof EnvError) {
+      console.error(error.message);
+      process.exit(1);
+    }
+    console.error('Invalid environment');
+    process.exit(1);
+  }
+}

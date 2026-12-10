@@ -1,0 +1,17 @@
+# WHY: dependencies and build output are recreated from the lockfile. Committing them makes every pull enormous and hides real changes.
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# WHY: .env holds local passwords and keys. .env.example is the safe list of names and dummy values.
+.env
+.env.*
+!.env.example
+
+*.log
+.DS_Store
+Thumbs.db
+
+# WHY: JUnit files are produced by the test run and uploaded from CI. They are not source.
+test-results/

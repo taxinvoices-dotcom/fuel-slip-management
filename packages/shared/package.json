@@ -1,0 +1,20 @@
+{
+  "name": "@fsms/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "//exports": "WHY: both apps import the TypeScript source directly. A built dist folder would let one app run against a stale compile of the money rules.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "tsc --watch --noEmit --preserveWatchOutput",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "//test": "WHY: Node's built-in runner executes TypeScript directly. Vitest pulls in a native Rollup addon, which Windows Application Control blocks on this machine.",
+    "test": "node ../../scripts/run-node-tests.mjs shared src"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,23 @@
+---
+description: Mobile web rules for the Fuel Slip app. Plain CSS, large targets, and small bundles.
+globs: apps/web/**
+alwaysApply: false
+---
+
+# Web rules
+
+Apply these rules to every change under `apps/web`.
+
+## Bundle
+
+- Do not add more than 30 kB gzipped to the initial bundle for a route without a written reason.
+- Lazy-load routes.
+
+## Interface
+
+- Design mobile first.
+- Put plain CSS in a `.css` file next to each component.
+- Do not use inline styles. Do not use CSS-in-JS. Do not add a UI library.
+- Make every touch target at least 48px. Set input font size to 16px or more.
+- Make every control keyboard reachable. Give it a visible focus state and a text label.
+- Give every screen a loading state, an empty state, an error state, and an offline state.

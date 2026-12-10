@@ -1,0 +1,32 @@
+---
+description: Fuel slip rules that apply to every file. Money, time, privacy, and why comments.
+alwaysApply: true
+---
+
+# Project rules
+
+Write short imperative sentences. Follow them in every change.
+
+## General
+
+- Start every non-trivial function with a comment that begins `WHY:`. State the reason, the trade-off, and the failure the code prevents.
+- Ship every new behaviour with tests in the same change. Do not merge a change that has no test.
+- Never log passwords, session ids, tokens, slip photos, or full email addresses.
+- Prefer small pure functions. Leave no dead code. Add no TODO without an issue number.
+
+## Money
+
+- Store money as `NUMERIC(12,2)` in PostgreSQL and as a decimal string in the API.
+- Never use JavaScript floating-point arithmetic on money. Use the shared Money helper and integer cents for any calculation in code.
+- Compute totals in the database with `SUM` over saved rows. Never store a total. Never accept a total from a client.
+
+## Time
+
+- Store timestamps as `timestamptz` in UTC.
+- Calculate business days, weeks, and months in `Africa/Johannesburg` (SAST, no daylight saving).
+- Start the week on the day in config `WEEK_STARTS_ON`. Default to Monday.
+
+## Privacy
+
+- Keep slip photos private. Serve a photo only through a short-lived signed URL issued after a role check.
+- A driver may only ever read their own slips.

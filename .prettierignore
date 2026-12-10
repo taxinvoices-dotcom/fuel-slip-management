@@ -1,0 +1,8 @@
+# WHY: the prompt packs are written for people to paste. Prettier would reflow them and make later diffs unreadable.
+*.docx
+cursor-prompts-phase-4-to-8.md
+
+node_modules
+dist
+coverage
+package-lock.json

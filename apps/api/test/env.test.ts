@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { EnvError, parseEnv } from '../src/config/env.ts';
+
+const validEnv = {
+  NODE_ENV: 'test',
+  PORT: '3000',
+  DATABASE_URL: 'postgresql://fsms:secret@localhost:5432/fsms',
+  SESSION_SECRET: 'dev-only-session-secret-change-me-32chars',
+  APP_ORIGIN: 'http://localhost:5173',
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_REGION: 'af-south-1',
+  S3_BUCKET: 'fuel-slips',
+  S3_ACCESS_KEY: 'fsms',
+  S3_SECRET_KEY: 'fsms_dev_secret',
+  EMAIL_PROVIDER: 'smtp',
+  SMTP_HOST: 'localhost',
+  SMTP_PORT: '1025',
+  SMTP_FROM: 'Fuel Slips <slips@localhost>',
+  TZ: 'Africa/Johannesburg',
+};
+
+describe('parseEnv', () => {
+  it('returns a frozen config and applies the week and retention defaults', () => {
+    const config = parseEnv(validEnv);
+    assert.equal(config.weekStartsOn, 1);
+    assert.equal(config.retentionYears, 5);
+    assert.equal(config.timeZone, 'Africa/Johannesburg');
+    assert.throws(() => {
+      (config as { port: number }).port = 1;
+    });
+  });
+
+  it('names a bad variable and does not include the rejected value', () => {
+    const secret = 'too-short';
+    assert.throws(
+      () => parseEnv({ ...validEnv, SESSION_SECRET: secret }),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('SESSION_SECRET'));
+        assert.equal(error.message.includes(secret), false);
+        return true;
+      },
+    );
+  });
+
+  it('names a missing database URL', () => {
+    const { DATABASE_URL: _removed, ...rest } = validEnv;
+    assert.throws(
+      () => parseEnv(rest),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('DATABASE_URL'));
+        return true;
+      },
+    );
+  });
+});

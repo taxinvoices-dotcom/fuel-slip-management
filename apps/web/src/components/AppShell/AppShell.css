@@ -1,0 +1,23 @@
+.app-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.app-nav__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-2);
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.app-nav__link[aria-current='page'] {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}

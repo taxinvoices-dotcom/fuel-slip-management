@@ -1,0 +1,28 @@
+---
+description: Server rules for the Fuel Slip API. Queries, access checks, audit, and request shape.
+globs: apps/api/**
+alwaysApply: false
+---
+
+# API rules
+
+Apply these rules to every change under `apps/api`.
+
+## Database
+
+- Use only parameterised queries (`$1`, `$2`). Never build SQL by joining strings with user input.
+- Never hard-delete a record. Use a status or a `deactivated_at` column.
+- Back every list or total query with an index. Show `EXPLAIN` output when you add one.
+
+## Security
+
+- Check authentication and role on the server for every route. Deny by default.
+- A driver may only ever read their own slips. Put that limit in the SQL, not only in the handler.
+- Validate every request body, query, and parameter with a zod schema before use. Reject unknown fields.
+- Serve a photo only through a short-lived signed URL issued after a role check.
+- Write an `audit_log` row for every create, update, correction, photo view, and login event.
+
+## Performance
+
+- Do not use N+1 queries. Paginate list endpoints with keyset pagination. Return at most 50 rows.
+- Do not block a request on email or other slow work. Queue that work in the outbox table.

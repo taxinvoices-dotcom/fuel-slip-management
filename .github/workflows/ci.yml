@@ -1,0 +1,84 @@
+name: CI
+
+# WHY: this job only reads the repository to install, lint, test, and build. Contents write
+# would let a compromised action push commits. Pull requests from forks get no extra rights.
+permissions:
+  contents: read
+
+# WHY: a newer push to the same branch makes the older run obsolete. Cancelling it avoids
+# two jobs racing to publish the same artifacts and keeps the queue short.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fsms
+          POSTGRES_PASSWORD: fsms_dev_password
+          POSTGRES_DB: fsms
+        ports:
+          - 5432:5432
+        # WHY: the test step must not start until Postgres accepts connections. A health check
+        # waits for that, instead of failing the first SELECT 1 while the server is still booting.
+        options: >-
+          --health-cmd "pg_isready -U fsms -d fsms"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        env:
+          # WHY: later integration tests call the database. The password is the public dummy from
+          # .env.example, not a production secret, and it exists only for this job.
+          DATABASE_URL: postgresql://fsms:fsms_dev_password@localhost:5432/fsms
+        run: npm test
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: apps/web/dist
+          retention-days: 7
+          if-no-files-found: error

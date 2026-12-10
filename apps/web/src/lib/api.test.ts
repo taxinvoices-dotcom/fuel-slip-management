@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { ApiError, apiRequest } from './api.ts';
+
+describe('apiRequest', () => {
+  it('turns an error response into an ApiError', async () => {
+    const response = await apiRequest('/api/readyz', { method: 'GET' }, async () => {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'NOT_READY',
+            message: 'Database is unreachable',
+            requestId: 'req-1',
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      );
+    }).then(
+      () => {
+        throw new Error('expected an ApiError');
+      },
+      (error: unknown) => error,
+    );
+
+    expect(response).toBeInstanceOf(ApiError);
+    expect(response).toMatchObject({
+      code: 'NOT_READY',
+      message: 'Database is unreachable',
+      requestId: 'req-1',
+      status: 503,
+    });
+  });
+
+  it('sends credentials once and does not retry a POST', async () => {
+    const calls: RequestInit[] = [];
+    await apiRequest('/api/slips', { method: 'POST', body: '{}' }, async (_path, init) => {
+      calls.push(init ?? {});
+      return new Response(
+        JSON.stringify({
+          error: { code: 'NOPE', message: 'No', requestId: 'req-2' },
+        }),
+        { status: 400 },
+      );
+    }).catch((error: unknown) => error);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.credentials).toBe('include');
+    const headers = new Headers(calls[0]?.headers);
+    expect(headers.get('Accept')).toBe('application/json');
+  });
+});

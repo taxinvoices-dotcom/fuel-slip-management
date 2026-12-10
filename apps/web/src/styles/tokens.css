@@ -1,0 +1,38 @@
+/*
+  WHY: one set of names keeps contrast, tap size, and type the same on every screen.
+  A later page that invents its own green or a 12px font would fail the mobile rules.
+  Body text stays at least 16px so iOS does not zoom the form, and the pairs below clear WCAG AA.
+*/
+
+:root {
+  --color-bg: #fafaf9;
+  --color-surface: #ffffff;
+  --color-text: #1c1917;
+  --color-muted: #44403c;
+  --color-border: #d6d3d1;
+  --color-primary: #14532d;
+  --color-on-primary: #ffffff;
+  --color-danger: #991b1b;
+  --color-focus: #1d4ed8;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  --radius-1: 4px;
+  --radius-2: 8px;
+  --radius-3: 12px;
+
+  --font-size-body: 16px;
+  --font-size-title: 24px;
+  --font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  --touch-target: 48px;
+  --focus-ring: 0 0 0 3px var(--color-bg), 0 0 0 6px var(--color-focus);
+}

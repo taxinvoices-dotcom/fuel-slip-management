@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    // WHY: a mistyped amount or a missing role must fail the build. Loose TypeScript would let that reach a driver at the pump.
+    "strict": true,
+    // WHY: reading list[0] can be undefined. Forcing a check stops a slip page from crashing on an empty result.
+    "noUncheckedIndexedAccess": true,
+    // WHY: an override that quietly drops a parameter is how a role check gets lost. The compiler must demand the full signature.
+    "noImplicitOverride": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    // WHY: bundler resolution follows package.json exports into TypeScript source, so both apps typecheck @fsms/shared without a separate build step.
+    "moduleResolution": "bundler",
+    // WHY: Node runs these TypeScript files directly and only resolves imports that include the .ts extension.
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "lib": ["ES2022"]
+  }
+}

@@ -1,0 +1,2 @@
+# WHY: Git for Windows would otherwise convert line endings to CRLF. The repository stays LF so Ubuntu CI sees the same bytes.
+* text=auto eol=lf

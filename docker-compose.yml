@@ -1,0 +1,80 @@
+# WHY: the project name is fixed. The folder name contains spaces, and Docker would otherwise invent a different volume name on every machine.
+name: fsms
+
+# WHY: Postgres, MinIO and Mailpit give every developer the same database, photo store and inbox. Nothing here is production, and nothing here should be reachable as a real Engen record.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fsms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fsms_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-fsms}
+    ports:
+      # WHY: the host port comes from .env so a machine that already uses 5432 can move this database without editing the compose file.
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      # WHY: a named volume keeps local rows across restarts. Without it, every docker compose down -v would look like data loss.
+      - fsms_postgres:/var/lib/postgresql/data
+    healthcheck:
+      # WHY: later services and the app should wait until Postgres accepts connections, not merely until the process has started.
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-fsms} -d ${POSTGRES_DB:-fsms}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  minio:
+    # WHY: MinIO deleted minio/minio from Docker Hub in 2026. Silo is a public build of that same server, with the same S3 API, curl, and mc.
+    image: pgsty/silo:latest
+    command: server /data --console-address ':9001'
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-fsms}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-fsms_dev_secret}
+    ports:
+      - '${S3_PORT:-9000}:9000'
+      - '${S3_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - fsms_minio:/data
+    healthcheck:
+      # WHY: the bucket creator must not run until MinIO answers. A race here leaves the app writing to a bucket that does not exist.
+      test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  minio-init:
+    # WHY: minio/mc was deleted with the server image. This build still ships mc, so the bucket can be created on startup.
+    image: pgsty/silo:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      # WHY: mc reads this alias itself, so the bucket can be created without an interactive shell. The password is the local MinIO root password.
+      MC_HOST_local: http://${S3_ACCESS_KEY:-fsms}:${S3_SECRET_KEY:-fsms_dev_secret}@minio:9000
+    entrypoint: ['/bin/sh', '-c']
+    command: ['mc mb --ignore-existing "local/${S3_BUCKET:-fuel-slips}"']
+    restart: 'no'
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      # WHY: 1025 is SMTP and 8025 is the inbox page. Both are host ports from .env so they can move.
+      - '${SMTP_PORT:-1025}:1025'
+      - '${MAILPIT_UI_PORT:-8025}:8025'
+    environment:
+      # WHY: local mail has no real account. Accepting any sender means the app can be tested before a mailbox exists.
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+volumes:
+  fsms_postgres:
+    name: fsms_postgres
+  fsms_minio:
+    name: fsms_minio

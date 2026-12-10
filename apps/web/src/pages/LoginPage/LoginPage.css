@@ -1,0 +1,23 @@
+.login-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.login-form__field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.login-form input,
+.login-form button {
+  min-height: var(--touch-target);
+  font: inherit;
+  font-size: var(--font-size-body);
+}
+
+.login-form button {
+  border: 0;
+  border-radius: var(--radius-2);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
