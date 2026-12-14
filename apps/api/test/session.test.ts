@@ -60,7 +60,7 @@ describe('sessions', () => {
       }
       const before = req.sessionID;
       const id = req.header('x-user-id') ?? USER_ID;
-      await establishLoginSession(req, { id, role }, clock.now);
+      await establishLoginSession(req, { id, role, mfaVerified: false }, clock.now);
       res.json({ before, after: req.sessionID });
     });
     app.get('/me', (req, res) => {
@@ -92,7 +92,7 @@ describe('sessions', () => {
     expect(cookie).toContain('Path=/');
     const me = await agent.get('/me');
     expect(me.status).toBe(200);
-    expect(me.body).toEqual({ id: USER_ID, role: 'finance' });
+    expect(me.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: false });
   });
 
   it('rejects an idle staff session and keeps a driver inside twelve hours', async () => {

@@ -10,6 +10,7 @@ const PRUNE_INTERVAL_SECONDS = 15 * 60;
 export type SessionAccount = {
   id: string;
   role: UserRole;
+  mfaVerified: boolean;
 };
 
 export type SessionLifetimes = {
@@ -220,4 +221,20 @@ export async function destroyAllSessionsForUser(
   userId: string,
 ): Promise<void> {
   await db.query(`DELETE FROM "session" WHERE sess->'user'->>'id' = $1`, [userId]);
+}
+
+/**
+ * WHY: a password change proves who is at this browser, so this session stays. Every other
+ * session was opened with the old password and has to sign in again. Deleting the current
+ * row as well would sign out the person who just succeeded.
+ */
+export async function destroyOtherSessionsForUser(
+  db: { query: (text: string, params?: readonly unknown[]) => Promise<unknown> },
+  userId: string,
+  keepSessionId: string,
+): Promise<void> {
+  await db.query(`DELETE FROM "session" WHERE sess->'user'->>'id' = $1 AND sid <> $2`, [
+    userId,
+    keepSessionId,
+  ]);
 }
