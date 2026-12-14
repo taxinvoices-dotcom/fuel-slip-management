@@ -21,6 +21,7 @@ const indexNames = [
   'notification_outbox_pending_idx',
   'session_expire_idx',
   'session_user_id_idx',
+  'mfa_backup_code_user_idx',
 ];
 
 /**

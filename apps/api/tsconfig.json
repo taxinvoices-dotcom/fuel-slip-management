@@ -10,7 +10,9 @@
     "test/session-cookie.test.ts",
     "test/session.test.ts",
     "test/lockout.test.ts",
+    "test/totp-secret.test.ts",
     "test/auth.test.ts",
+    "test/mfa.test.ts",
     "test/seed.test.ts",
     "vitest.config.ts"
   ]

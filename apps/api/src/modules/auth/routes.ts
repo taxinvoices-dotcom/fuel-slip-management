@@ -1,4 +1,3 @@
-import { isIP } from 'node:net';
 import { loginRequestSchema, type UserRole } from '@fsms/shared';
 import type { Request, RequestHandler, Response, Router } from 'express';
 import { Router as createRouter } from 'express';
@@ -6,6 +5,8 @@ import { rateLimit } from 'express-rate-limit';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { errorBody } from '../../lib/errors.ts';
+import { auditFromRequest, requestId } from './audit-request.ts';
+import { mountMfaRoutes } from './mfa.ts';
 import { checkPasswordPolicy, hashPassword, verifyPassword } from './password.ts';
 import { establishLoginSession } from './session.ts';
 import { retryAfterSeconds } from './lockout.ts';
@@ -18,14 +19,11 @@ import {
   recordPasswordChange,
   recordSuccessfulLogin,
   toAuthProfile,
-  type AuditTrail,
   type AuthUser,
 } from './account.ts';
 
 export const LOGIN_ATTEMPTS_PER_IP = 20;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-
-const USER_AGENT_MAX = 300;
 
 const changePasswordSchema = z
   .object({
@@ -42,39 +40,9 @@ const policyMessage: Record<string, string> = {
 
 export type AuthRouterDeps = {
   db: Pool;
+  totpKey: Buffer;
   now?: () => Date;
 };
-
-function requestId(res: Response): string {
-  const id = res.locals.requestId;
-  return typeof id === 'string' ? id : 'unknown';
-}
-
-/**
- * WHY: a forged forwarding header must not be stored as an inet address. A bad value would
- * make the audit insert fail for a real account and return 500, while an unknown email would
- * still return 401. That status difference would reveal which addresses are registered.
- * An IPv4-mapped address is stored as the IPv4 form so the row matches the client address.
- */
-function auditIp(ip: string | undefined): string | null {
-  if (ip === undefined) {
-    return null;
-  }
-  const normalized = ip.startsWith('::ffff:') ? ip.slice('::ffff:'.length) : ip;
-  if (isIP(normalized) === 0) {
-    return null;
-  }
-  return normalized;
-}
-
-function auditTrail(req: Request, res: Response): AuditTrail {
-  const agent = req.get('user-agent');
-  return {
-    ip: auditIp(req.ip),
-    userAgent: agent === undefined ? null : agent.slice(0, USER_AGENT_MAX),
-    requestId: requestId(res),
-  };
-}
 
 function sendInvalid(res: Response, status: 401 | 429, retryAfter?: number): void {
   if (retryAfter !== undefined) {
@@ -158,7 +126,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
           // WHY: the new total is written on the user row. At 5, 10, and every later block
           // of 5 the row also stores when the lock ends. The audit row records the address
           // and the browser, and never the password.
-          await recordFailedLogin(db, user, clock, auditTrail(req, res));
+          await recordFailedLogin(db, user, clock, auditFromRequest(req, res));
           sendInvalid(res, 401);
           return;
         }
@@ -166,7 +134,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         // WHY: the failure counter is cleared before the new session id is issued. The id
         // changes before the user id is stored, so a cookie from before sign-in cannot be
         // reused. The second factor is not done yet, so the session says so.
-        await recordSuccessfulLogin(db, user, auditTrail(req, res));
+        await recordSuccessfulLogin(db, user, auditFromRequest(req, res));
         await establishLoginSession(
           req,
           { id: user.id, role: user.role, mfaVerified: false },
@@ -255,12 +223,14 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         }
         const newHash = await hashPassword(newPassword);
         const keepSessionId = req.sessionID;
-        await recordPasswordChange(db, user, newHash, keepSessionId, auditTrail(req, res));
+        await recordPasswordChange(db, user, newHash, keepSessionId, auditFromRequest(req, res));
         const updated = refreshed(user);
         res.status(200).json(toAuthProfile(updated));
       })
       .catch(next);
   });
+
+  mountMfaRoutes(router, { db, totpKey: deps.totpKey, now });
 
   return router;
 }

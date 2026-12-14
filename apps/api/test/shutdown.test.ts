@@ -10,6 +10,7 @@ const childFlag = '--shutdown-child';
 const testEnv = {
   NODE_ENV: 'test',
   SESSION_SECRET: 'test-only-session-secret-change-me-32ch',
+  TOTP_ENCRYPTION_KEY: 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=',
   APP_ORIGIN: 'http://localhost:5173',
   DATABASE_URL: 'postgresql://fsms:test-only-password@127.0.0.1:1/fsms',
   S3_ENDPOINT: 'http://127.0.0.1:9000',
@@ -162,7 +163,9 @@ if (process.argv.includes(childFlag)) {
       const result = await runShutdownChild();
       const leaked =
         result.stdout.includes(testEnv.SESSION_SECRET) ||
-        result.stderr.includes(testEnv.SESSION_SECRET);
+        result.stderr.includes(testEnv.SESSION_SECRET) ||
+        result.stdout.includes(testEnv.TOTP_ENCRYPTION_KEY) ||
+        result.stderr.includes(testEnv.TOTP_ENCRYPTION_KEY);
       assert.equal(leaked, false);
       assert.equal(result.stderr.includes('Invalid environment'), false);
       assert.equal(result.status, 0, result.stderr || result.stdout);

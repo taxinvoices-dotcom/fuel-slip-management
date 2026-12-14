@@ -17,6 +17,9 @@ const envSchema = z.object({
       message: 'must be a postgres URL',
     }),
   SESSION_SECRET: z.string().min(32),
+  TOTP_ENCRYPTION_KEY: z.string().refine((value) => Buffer.from(value, 'base64').length === 32, {
+    message: 'must be 32 bytes of base64',
+  }),
   APP_ORIGIN: z.string().url(),
   S3_ENDPOINT: z.string().url(),
   S3_REGION: z.string().min(1),
@@ -61,6 +64,7 @@ export type AppConfig = Readonly<{
   port: number;
   databaseUrl: string;
   sessionSecret: string;
+  totpEncryptionKey: string;
   appOrigin: string;
   s3: Readonly<{
     endpoint: string;
@@ -126,6 +130,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
     port: value.PORT,
     databaseUrl: value.DATABASE_URL,
     sessionSecret: value.SESSION_SECRET,
+    totpEncryptionKey: value.TOTP_ENCRYPTION_KEY,
     appOrigin: value.APP_ORIGIN,
     s3: Object.freeze({
       endpoint: value.S3_ENDPOINT,

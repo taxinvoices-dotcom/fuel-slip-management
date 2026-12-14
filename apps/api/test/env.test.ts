@@ -7,6 +7,7 @@ const validEnv = {
   PORT: '3000',
   DATABASE_URL: 'postgresql://fsms:secret@localhost:5432/fsms',
   SESSION_SECRET: 'dev-only-session-secret-change-me-32chars',
+  TOTP_ENCRYPTION_KEY: 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=',
   APP_ORIGIN: 'http://localhost:5173',
   S3_ENDPOINT: 'http://localhost:9000',
   S3_REGION: 'af-south-1',
@@ -31,6 +32,7 @@ describe('parseEnv', () => {
     assert.equal(config.session.driverIdleMs, 12 * 60 * 60 * 1000);
     assert.equal(config.session.staffIdleMs, 30 * 60 * 1000);
     assert.equal(config.session.staffAbsoluteMs, 8 * 60 * 60 * 1000);
+    assert.equal(Buffer.from(config.totpEncryptionKey, 'base64').length, 32);
     const production = parseEnv({ ...validEnv, NODE_ENV: 'production' });
     assert.equal(production.session.cookieName, '__Host-fsid');
     assert.equal(production.session.secureCookie, true);
@@ -47,6 +49,19 @@ describe('parseEnv', () => {
         assert.ok(error instanceof EnvError);
         assert.ok(error.names.includes('SESSION_SECRET'));
         assert.equal(error.message.includes(secret), false);
+        return true;
+      },
+    );
+  });
+
+  it('names a totp key that is not 32 bytes and does not include the value', () => {
+    const key = 'aaaa';
+    assert.throws(
+      () => parseEnv({ ...validEnv, TOTP_ENCRYPTION_KEY: key }),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('TOTP_ENCRYPTION_KEY'));
+        assert.equal(error.message.includes(key), false);
         return true;
       },
     );

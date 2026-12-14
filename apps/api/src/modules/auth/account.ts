@@ -33,7 +33,8 @@ export type AuditTrail = {
   requestId: string;
 };
 
-type AuditAction = 'login_failed' | 'login_success' | 'password_changed';
+type AuditAction =
+  'login_failed' | 'login_success' | 'password_changed' | 'mfa_failed' | 'mfa_reset';
 
 /**
  * WHY: finance and admin can see every slip, so the response tells the client a second factor
@@ -201,6 +202,7 @@ export async function recordFailedLogin(
   user: AuthUser,
   now: Date,
   trail: AuditTrail,
+  action: 'login_failed' | 'mfa_failed' = 'login_failed',
 ): Promise<void> {
   const nextAttempts = user.failedAttempts + 1;
   const duration = lockDurationMs(nextAttempts);
@@ -210,8 +212,19 @@ export async function recordFailedLogin(
       `UPDATE users SET failed_attempts = failed_attempts + 1, locked_until = $2 WHERE id = $1`,
       [user.id, lockedUntil],
     );
-    await insertAudit(client, 'login_failed', user, trail);
+    await insertAudit(client, action, user, trail);
   });
+}
+
+/**
+ * WHY: a correct authenticator code ends the lock. Leaving the counter in place would lock
+ * the person on the next mistyped digit even though this code just succeeded. This does not
+ * write a login row, because the password was already accepted.
+ */
+export async function clearFailedAttempts(db: Pool, userId: string): Promise<void> {
+  await db.query(`UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1`, [
+    userId,
+  ]);
 }
 
 /**
