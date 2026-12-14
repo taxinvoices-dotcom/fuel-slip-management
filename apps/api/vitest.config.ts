@@ -9,6 +9,7 @@ export default defineConfig({
       'test/db.test.ts',
       'test/seed.test.ts',
       'test/session.test.ts',
+      'test/auth.test.ts',
     ],
     fileParallelism: false,
     testTimeout: 180_000,

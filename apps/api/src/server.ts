@@ -6,6 +6,7 @@ import pino from 'pino';
 import { createApp } from './app.ts';
 import { loadEnvOrExit } from './config/env.ts';
 import { createPool } from './db/pool.ts';
+import { createAuthRouter } from './modules/auth/routes.ts';
 import { createSession } from './modules/auth/session.ts';
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env');
@@ -70,6 +71,9 @@ function start(): void {
       void captureException(error);
     },
     session: sessions.handle,
+    mount: (expressApp) => {
+      expressApp.use('/api/auth', createAuthRouter({ db: pool }));
+    },
   });
 
   const server = app.listen(config.port, () => {
