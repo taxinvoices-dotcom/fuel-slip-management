@@ -11,6 +11,8 @@ import { hashPassword } from '../src/modules/auth/password.ts';
 import { LOGIN_ATTEMPTS_PER_IP, createAuthRouter } from '../src/modules/auth/routes.ts';
 import { createSession, type SessionSettings } from '../src/modules/auth/session.ts';
 
+const TOTP_KEY = Buffer.from('BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=', 'base64');
+
 const PASSWORD = 'dev-fuel-slip';
 const NEW_PASSWORD = 'fleet-route-42';
 const WRONG_PASSWORD = 'wrong-password-1';
@@ -54,7 +56,10 @@ describe('auth routes', () => {
       logger: pino({ level: 'silent' }),
       session: sessions.handle,
       mount: (expressApp) => {
-        expressApp.use('/api/auth', createAuthRouter({ db: pool, now: () => new Date(clock.now) }));
+        expressApp.use(
+          '/api/auth',
+          createAuthRouter({ db: pool, totpKey: TOTP_KEY, now: () => new Date(clock.now) }),
+        );
       },
     });
   }, 180_000);
