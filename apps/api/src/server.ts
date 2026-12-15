@@ -7,6 +7,7 @@ import pino from 'pino';
 import { createApp } from './app.ts';
 import { loadEnvOrExit } from './config/env.ts';
 import { createPool } from './db/pool.ts';
+import { mountRouter } from './middleware/authz.ts';
 import { requireMfa } from './modules/auth/mfa.ts';
 import { createAuthRouter } from './modules/auth/routes.ts';
 import { createSession } from './modules/auth/session.ts';
@@ -75,7 +76,7 @@ function start(): void {
     session: sessions.handle,
     mount: (expressApp) => {
       const totpKey = Buffer.from(config.totpEncryptionKey, 'base64');
-      expressApp.use('/api/auth', createAuthRouter({ db: pool, totpKey }));
+      mountRouter(expressApp, '/api/auth', createAuthRouter({ db: pool, totpKey }));
       expressApp.use(requireMfa(pool));
     },
   });

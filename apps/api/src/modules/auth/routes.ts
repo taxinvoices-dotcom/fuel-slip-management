@@ -5,6 +5,7 @@ import { rateLimit } from 'express-rate-limit';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { errorBody } from '../../lib/errors.ts';
+import { route } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from './audit-request.ts';
 import { mountMfaRoutes } from './mfa.ts';
 import { checkPasswordPolicy, hashPassword, verifyPassword } from './password.ts';
@@ -92,7 +93,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   const now = deps.now ?? (() => new Date());
   const router = createRouter();
 
-  router.post('/login', loginRateLimit(), (req, res, next) => {
+  route(router, 'post', '/login', 'public', db, loginRateLimit(), (req, res, next) => {
     // WHY: the body is checked before any hash. A password longer than 200 characters is
     // rejected here so it cannot be fed into Argon2. The error text does not repeat the
     // address or the password.
@@ -145,7 +146,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       .catch(next);
   });
 
-  router.post('/logout', (req, res, next) => {
+  route(router, 'post', '/logout', 'public', db, (req, res, next) => {
     // WHY: destroying the row ends the session even if the browser keeps the cookie. A later
     // request finds nothing to load.
     req.session.destroy((error) => {
@@ -157,7 +158,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     });
   });
 
-  router.get('/me', (req, res, next) => {
+  route(router, 'get', '/me', 'authenticated', db, (req, res, next) => {
     const account = sessionAccount(req);
     if (!account) {
       res.status(401).json(errorBody('UNAUTHENTICATED', 'Sign in again.', requestId(res)));
@@ -176,7 +177,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       .catch(next);
   });
 
-  router.post('/change-password', (req, res, next) => {
+  route(router, 'post', '/change-password', 'authenticated', db, (req, res, next) => {
     const account = sessionAccount(req);
     if (!account) {
       res.status(401).json(errorBody('UNAUTHENTICATED', 'Sign in again.', requestId(res)));
