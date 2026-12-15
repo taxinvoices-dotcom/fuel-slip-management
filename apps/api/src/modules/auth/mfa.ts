@@ -8,6 +8,7 @@ import { toDataURL } from 'qrcode';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { errorBody } from '../../lib/errors.ts';
+import { route } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from './audit-request.ts';
 import {
   clearFailedAttempts,
@@ -332,7 +333,7 @@ export function requireMfa(db: Pool): RequestHandler {
 export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
   const { db, totpKey, now } = deps;
 
-  router.post('/mfa/setup', (req, res, next) => {
+  route(router, 'post', '/mfa/setup', { roles: ['finance', 'admin'] }, db, (req, res, next) => {
     const clock = now();
     requireUser(db, req, res, clock)
       .then(async (user) => {
@@ -368,7 +369,7 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
       .catch(next);
   });
 
-  router.post('/mfa/verify', (req, res, next) => {
+  route(router, 'post', '/mfa/verify', { roles: ['finance', 'admin'] }, db, (req, res, next) => {
     const clock = now();
     requireUser(db, req, res, clock)
       .then(async (user) => {
@@ -414,65 +415,73 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
       .catch(next);
   });
 
-  router.post('/mfa/challenge', challengeRateLimit(), (req, res, next) => {
-    const clock = now();
-    requireUser(db, req, res, clock)
-      .then(async (user) => {
-        if (!user) {
-          return;
-        }
-        if (!isStaff(user.role)) {
-          sendError(res, 403, 'FORBIDDEN', 'Only finance and admin can enrol an authenticator.');
-          return;
-        }
-        const parsed = challengeSchema.safeParse(req.body);
-        const code = parsed.success ? parsed.data.code : undefined;
-        const backupCode = parsed.success ? parsed.data.backupCode : undefined;
-        if (!parsed.success || (code === undefined) === (backupCode === undefined)) {
-          sendError(res, 400, 'VALIDATION', 'Send one authenticator code or one backup code.');
-          return;
-        }
-        const state = await loadMfaState(db, user.id);
-        if (!state?.enabled || !state.secretEnc) {
-          sendError(
-            res,
-            403,
-            'MFA_ENROLMENT_REQUIRED',
-            'Enrol an authenticator before continuing.',
-          );
-          return;
-        }
-        if (code !== undefined) {
-          const secret = decryptTotpSecret(state.secretEnc, totpKey);
-          const checked = await checkTotp(secret, code, state.lastStep);
-          if (!checked.ok) {
-            if (checked.reused) {
-              sendError(res, 401, 'CODE_REUSED', 'That code was already used.');
+  route(
+    router,
+    'post',
+    '/mfa/challenge',
+    { roles: ['finance', 'admin'] },
+    db,
+    challengeRateLimit(),
+    (req, res, next) => {
+      const clock = now();
+      requireUser(db, req, res, clock)
+        .then(async (user) => {
+          if (!user) {
+            return;
+          }
+          if (!isStaff(user.role)) {
+            sendError(res, 403, 'FORBIDDEN', 'Only finance and admin can enrol an authenticator.');
+            return;
+          }
+          const parsed = challengeSchema.safeParse(req.body);
+          const code = parsed.success ? parsed.data.code : undefined;
+          const backupCode = parsed.success ? parsed.data.backupCode : undefined;
+          if (!parsed.success || (code === undefined) === (backupCode === undefined)) {
+            sendError(res, 400, 'VALIDATION', 'Send one authenticator code or one backup code.');
+            return;
+          }
+          const state = await loadMfaState(db, user.id);
+          if (!state?.enabled || !state.secretEnc) {
+            sendError(
+              res,
+              403,
+              'MFA_ENROLMENT_REQUIRED',
+              'Enrol an authenticator before continuing.',
+            );
+            return;
+          }
+          if (code !== undefined) {
+            const secret = decryptTotpSecret(state.secretEnc, totpKey);
+            const checked = await checkTotp(secret, code, state.lastStep);
+            if (!checked.ok) {
+              if (checked.reused) {
+                sendError(res, 401, 'CODE_REUSED', 'That code was already used.');
+                return;
+              }
+              await recordFailedLogin(db, user, clock, auditFromRequest(req, res), 'mfa_failed');
+              sendError(res, 401, 'INVALID_CREDENTIALS', CODE_MESSAGE);
               return;
             }
+            await rememberTotpStep(db, user.id, checked.timeStep);
+            markSessionVerified(req);
+            res.status(200).json({ ok: true });
+            return;
+          }
+          const matchedId = await matchBackupCode(db, user.id, backupCode ?? '');
+          if (!matchedId || !(await burnBackupCode(db, matchedId))) {
             await recordFailedLogin(db, user, clock, auditFromRequest(req, res), 'mfa_failed');
             sendError(res, 401, 'INVALID_CREDENTIALS', CODE_MESSAGE);
             return;
           }
-          await rememberTotpStep(db, user.id, checked.timeStep);
+          await clearFailedAttempts(db, user.id);
           markSessionVerified(req);
           res.status(200).json({ ok: true });
-          return;
-        }
-        const matchedId = await matchBackupCode(db, user.id, backupCode ?? '');
-        if (!matchedId || !(await burnBackupCode(db, matchedId))) {
-          await recordFailedLogin(db, user, clock, auditFromRequest(req, res), 'mfa_failed');
-          sendError(res, 401, 'INVALID_CREDENTIALS', CODE_MESSAGE);
-          return;
-        }
-        await clearFailedAttempts(db, user.id);
-        markSessionVerified(req);
-        res.status(200).json({ ok: true });
-      })
-      .catch(next);
-  });
+        })
+        .catch(next);
+    },
+  );
 
-  router.post('/mfa/reset', (req, res, next) => {
+  route(router, 'post', '/mfa/reset', { roles: ['admin'] }, db, (req, res, next) => {
     const clock = now();
     requireUser(db, req, res, clock)
       .then(async (actor) => {

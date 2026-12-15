@@ -13,6 +13,9 @@
     "test/totp-secret.test.ts",
     "test/auth.test.ts",
     "test/mfa.test.ts",
+    "test/authz.test.ts",
+    "test/authz-matrix.ts",
+    "test/authz-policy.test.ts",
     "test/seed.test.ts",
     "vitest.config.ts"
   ]
