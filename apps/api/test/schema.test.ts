@@ -22,6 +22,9 @@ const indexNames = [
   'session_expire_idx',
   'session_user_id_idx',
   'mfa_backup_code_user_idx',
+  'users_list_idx',
+  'vehicles_list_idx',
+  'vehicles_active_registration_idx',
 ];
 
 /**
@@ -208,6 +211,16 @@ describe('fuel slip schema', () => {
       const driverPlan = driverList.rows.map((row) => String(row['QUERY PLAN'])).join('\n');
       expect(totalsPlan).toContain('fuel_slips_totals_idx');
       expect(driverPlan).toContain('fuel_slips_driver_list_idx');
+      const userList = await client.query(
+        `EXPLAIN SELECT id FROM users ORDER BY created_at DESC, id DESC LIMIT 50`,
+      );
+      const activePlates = await client.query(
+        `EXPLAIN SELECT id, registration FROM vehicles WHERE is_active = true ORDER BY registration LIMIT 50`,
+      );
+      const userPlan = userList.rows.map((row) => String(row['QUERY PLAN'])).join('\n');
+      const platePlan = activePlates.rows.map((row) => String(row['QUERY PLAN'])).join('\n');
+      expect(userPlan).toContain('users_list_idx');
+      expect(platePlan).toContain('vehicles_active_registration_idx');
     } finally {
       await client.query('RESET enable_seqscan');
       client.release();

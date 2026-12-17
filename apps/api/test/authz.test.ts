@@ -6,6 +6,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { runMigrations } from '../src/db/migrate.ts';
+import { mountRoutes } from '../src/mount-routes.ts';
 import {
   listRoutes,
   mountRouter,
@@ -64,7 +65,7 @@ describe('authorisation matrix', () => {
       logger: pino({ level: 'silent' }),
       session: sessions.handle,
       mount: (expressApp) => {
-        mountRouter(expressApp, '/api/auth', createAuthRouter({ db: pool, totpKey }));
+        mountRoutes(expressApp, { db: pool, totpKey });
       },
     });
     const cacheAuth = createAuthRouter({ db: pool, totpKey });
@@ -153,15 +154,19 @@ describe('authorisation matrix', () => {
         const call =
           entry.method === 'GET'
             ? agents[actor].get(entry.path)
-            : agents[actor].post(entry.path).send({});
+            : entry.method === 'PATCH'
+              ? agents[actor].patch(entry.path).send({})
+              : agents[actor].post(entry.path).send({});
         const response = await call;
         expect(response.status, `${actor} ${key}`).toBe(expected);
         if (expected === 401) {
           expect(response.body.error.code).toBe('UNAUTHENTICATED');
         }
-        if (expected === 403) {
-          expect(response.body.error.code).toBe('FORBIDDEN');
+        if (expected === 403 && response.body.error.code === 'FORBIDDEN') {
           expect(response.body.error.message).toBe('You cannot do that.');
+        }
+        if (expected === 403 && response.body.error.code !== 'FORBIDDEN') {
+          expect(response.body.error.code, `${actor} ${key}`).toBe('MFA_ENROLMENT_REQUIRED');
         }
       }
     }

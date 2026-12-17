@@ -16,6 +16,9 @@
     "test/authz.test.ts",
     "test/authz-matrix.ts",
     "test/authz-policy.test.ts",
+    "test/admin.test.ts",
+    "test/admin-rules.test.ts",
+    "test/request-log.test.ts",
     "test/seed.test.ts",
     "vitest.config.ts"
   ]
