@@ -5,6 +5,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
+import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import {
@@ -63,6 +64,7 @@ describe('authorisation matrix', () => {
     app = createApp({
       db: pool,
       logger: pino({ level: 'silent' }),
+      security: testSecurity,
       session: sessions.handle,
       mount: (expressApp) => {
         mountRoutes(expressApp, { db: pool, totpKey });
@@ -75,6 +77,7 @@ describe('authorisation matrix', () => {
     cacheApp = createApp({
       db: pool,
       logger: pino({ level: 'silent' }),
+      security: testSecurity,
       session: cacheSessions.handle,
       mount: (expressApp) => {
         mountRouter(expressApp, '/api/auth', cacheAuth);
@@ -113,6 +116,7 @@ describe('authorisation matrix', () => {
   function login(agent: Agent, email: string) {
     return agent
       .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('X-Forwarded-For', '203.0.113.40')
       .send({ email, password: PASSWORD });
   }
@@ -128,10 +132,10 @@ describe('authorisation matrix', () => {
     expect(ids).toEqual(Object.keys(authzMatrix).sort());
 
     const agents: Record<Actor, Agent> = {
-      anonymous: request.agent(app),
-      driver: request.agent(app),
-      finance: request.agent(app),
-      admin: request.agent(app),
+      anonymous: request.agent(app).set('Origin', TEST_APP_ORIGIN),
+      driver: request.agent(app).set('Origin', TEST_APP_ORIGIN),
+      finance: request.agent(app).set('Origin', TEST_APP_ORIGIN),
+      admin: request.agent(app).set('Origin', TEST_APP_ORIGIN),
     };
     expect((await login(agents.driver, 'driver.authz@example.com')).status).toBe(200);
     expect((await login(agents.finance, 'finance.authz@example.com')).status).toBe(200);
@@ -174,7 +178,7 @@ describe('authorisation matrix', () => {
 
   it('still accepts a disabled user until the one-minute cache ends', async () => {
     resetActiveUserCache();
-    const agent = request.agent(cacheApp);
+    const agent = request.agent(cacheApp).set('Origin', TEST_APP_ORIGIN);
     try {
       expect((await login(agent, 'driver.authz@example.com')).status).toBe(200);
       expect((await agent.get('/api/auth/session-check')).status).toBe(200);

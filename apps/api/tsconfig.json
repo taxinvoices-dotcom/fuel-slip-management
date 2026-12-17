@@ -19,6 +19,9 @@
     "test/admin.test.ts",
     "test/admin-rules.test.ts",
     "test/request-log.test.ts",
+    "test/app-security.ts",
+    "test/hardening.test.ts",
+    "test/app.test.ts",
     "test/seed.test.ts",
     "vitest.config.ts"
   ]

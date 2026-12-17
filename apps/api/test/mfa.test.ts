@@ -6,6 +6,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
+import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { findAuditEvents, findUserById } from '../src/modules/auth/account.ts';
 import { requireMfa } from '../src/modules/auth/mfa.ts';
@@ -50,6 +51,7 @@ describe('authenticator enrolment', () => {
     app = createApp({
       db: pool,
       logger: pino({ level: 'silent' }),
+      security: testSecurity,
       session: sessions.handle,
       mount: (expressApp) => {
         expressApp.use('/api/auth', createAuthRouter({ db: pool, totpKey: TOTP_KEY }));
@@ -92,6 +94,7 @@ describe('authenticator enrolment', () => {
   function login(agent: Agent, email: string, ip: string) {
     return agent
       .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('X-Forwarded-For', ip)
       .set('User-Agent', 'FuelSlipTest/1')
       .send({ email, password: PASSWORD });
@@ -103,7 +106,7 @@ describe('authenticator enrolment', () => {
       email: 'finance.mfa@example.com',
       role: 'finance',
     });
-    financeAgent = request.agent(app);
+    financeAgent = request.agent(app).set('Origin', TEST_APP_ORIGIN);
 
     const signedOut = await request(app).get('/api/finance/ping');
     expect(signedOut.status).toBe(401);
@@ -145,7 +148,7 @@ describe('authenticator enrolment', () => {
     const open = await financeAgent.get('/api/finance/ping');
     expect(open.status).toBe(200);
 
-    await financeAgent.post('/api/auth/logout');
+    await financeAgent.post('/api/auth/logout').send({});
     const again = await login(financeAgent, 'finance.mfa@example.com', '203.0.113.11');
     expect(again.status).toBe(200);
     const challengeRequired = await financeAgent.get('/api/finance/ping');
@@ -179,7 +182,7 @@ describe('authenticator enrolment', () => {
       email: 'finance.wrong@example.com',
       role: 'finance',
     });
-    const agent = request.agent(app);
+    const agent = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     await login(agent, 'finance.wrong@example.com', '203.0.113.12');
     const setup = await agent.post('/api/auth/mfa/setup').send({});
     expect(setup.status).toBe(200);
@@ -199,14 +202,14 @@ describe('authenticator enrolment', () => {
       email: 'finance.lock@example.com',
       role: 'finance',
     });
-    const agent = request.agent(app);
+    const agent = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     await login(agent, 'finance.lock@example.com', '203.0.113.13');
     const setup = await agent.post('/api/auth/mfa/setup').send({});
     const secret = new URL(setup.body.otpauthUrl as string).searchParams.get('secret');
     const code = await generate({ secret: secret ?? '' });
     const verified = await agent.post('/api/auth/mfa/verify').send({ code });
     expect(verified.status).toBe(200);
-    await agent.post('/api/auth/logout');
+    await agent.post('/api/auth/logout').send({});
     await login(agent, 'finance.lock@example.com', '203.0.113.14');
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -229,7 +232,7 @@ describe('authenticator enrolment', () => {
       email: 'admin.mfa@example.com',
       role: 'admin',
     });
-    const admin = request.agent(app);
+    const admin = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     const loggedIn = await login(admin, 'admin.mfa@example.com', '203.0.113.15');
     expect(loggedIn.status).toBe(200);
 
@@ -259,7 +262,7 @@ describe('authenticator enrolment', () => {
 
   it('does not ask a driver to enrol', async () => {
     await insertUser({ name: 'Driver Mfa', email: 'driver.mfa@example.com', role: 'driver' });
-    const agent = request.agent(app);
+    const agent = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     await login(agent, 'driver.mfa@example.com', '203.0.113.16');
     const page = await agent.get('/api/finance/ping');
     expect(page.status).toBe(200);

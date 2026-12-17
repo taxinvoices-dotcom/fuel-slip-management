@@ -6,6 +6,7 @@ import { config as loadDotenv } from 'dotenv';
 import pino from 'pino';
 import { createApp } from './app.ts';
 import { loadEnvOrExit } from './config/env.ts';
+import { configuredOrigin } from './middleware/hardening.ts';
 import { createPool } from './db/pool.ts';
 import { mountRoutes } from './mount-routes.ts';
 import { createSession } from './modules/auth/session.ts';
@@ -68,6 +69,10 @@ function start(): void {
   const app = createApp({
     db: pool,
     logger,
+    security: {
+      appOrigin: configuredOrigin(config.appOrigin),
+      photoStorageOrigin: configuredOrigin(config.s3.endpoint),
+    },
     captureException: (error) => {
       void captureException(error);
     },
