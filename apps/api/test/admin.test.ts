@@ -5,6 +5,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
+import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { verifyPassword } from '../src/modules/auth/password.ts';
@@ -51,6 +52,7 @@ describe('admin users and vehicles', () => {
     app = createApp({
       db: pool,
       logger: pino({ level: 'silent' }),
+      security: testSecurity,
       session: sessions.handle,
       mount: (expressApp) => {
         mountRoutes(expressApp, { db: pool, totpKey: TOTP_KEY });
@@ -59,7 +61,7 @@ describe('admin users and vehicles', () => {
     adminA = await insertUser('Admin One', 'admin.one@example.com', 'admin');
     adminB = await insertUser('Admin Two', 'admin.two@example.com', 'admin');
     driverId = await insertUser('Driver One', 'driver.one@example.com', 'driver');
-    adminAgent = request.agent(app);
+    adminAgent = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     const loggedIn = await login(adminAgent, 'admin.one@example.com', '203.0.113.50');
     expect(loggedIn.status).toBe(200);
     await markMfaVerified(adminA);
@@ -92,6 +94,7 @@ describe('admin users and vehicles', () => {
   function login(agent: Agent, email: string, ip: string) {
     return agent
       .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('X-Forwarded-For', ip)
       .set('User-Agent', 'FuelSlipTest/1')
       .send({ email, password: PASSWORD });
@@ -166,7 +169,7 @@ describe('admin users and vehicles', () => {
   });
 
   it('ends the driver session when an admin disables that driver', async () => {
-    const driver = request.agent(app);
+    const driver = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     expect((await login(driver, 'driver.one@example.com', '203.0.113.51')).status).toBe(200);
     expect(await sessionCount(driverId)).toBe(1);
 
@@ -196,7 +199,7 @@ describe('admin users and vehicles', () => {
     const active = await request(app).get('/api/vehicles/active').set('Cookie', '');
     expect(active.status).toBe(401);
 
-    const driver = request.agent(app);
+    const driver = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     const replacement = await insertUser('Driver Two', 'driver.two@example.com', 'driver');
     expect((await login(driver, 'driver.two@example.com', '203.0.113.52')).status).toBe(200);
     const plates = await driver.get('/api/vehicles/active');
@@ -232,7 +235,7 @@ describe('admin users and vehicles', () => {
     expect(stored.rows[0]?.must_change_password).toBe(true);
     expect(await verifyPassword(stored.rows[0]?.password_hash, oneTime)).toBe(true);
 
-    const signedIn = request.agent(app);
+    const signedIn = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     const loggedIn = await signedIn
       .post('/api/auth/login')
       .set('X-Forwarded-For', '203.0.113.53')

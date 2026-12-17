@@ -5,6 +5,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { createApp, type Queryable } from '../src/app.ts';
 import { AppError } from '../src/lib/errors.ts';
+import { testSecurity } from './app-security.ts';
 
 const logger = pino({ level: 'silent' });
 
@@ -25,6 +26,7 @@ function appWith(db: Queryable, captureException?: (error: unknown) => void) {
   return createApp({
     db,
     logger,
+    security: testSecurity,
     captureException,
     mount: (app) => {
       app.get('/boom', () => {

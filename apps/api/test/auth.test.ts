@@ -5,6 +5,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
+import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { findAuditEvents } from '../src/modules/auth/account.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
@@ -54,6 +55,7 @@ describe('auth routes', () => {
     app = createApp({
       db: pool,
       logger: pino({ level: 'silent' }),
+      security: testSecurity,
       session: sessions.handle,
       mount: (expressApp) => {
         expressApp.use(
@@ -92,6 +94,7 @@ describe('auth routes', () => {
   function postLogin(email: string, password: string, ip: string) {
     return request(app)
       .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
       .set('X-Forwarded-For', ip)
       .set('User-Agent', 'FuelSlipTest/1')
       .send({ email, password });
@@ -115,7 +118,7 @@ describe('auth routes', () => {
     await insertUser({ name: 'Sam Ndlovu', email: 'sam.ndlovu@example.com', role: 'driver' });
     await insertUser({ name: 'Finance One', email: 'finance.login@example.com', role: 'finance' });
 
-    const agent = request.agent(app);
+    const agent = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     const loggedIn = await agent
       .post('/api/auth/login')
       .set('X-Forwarded-For', '198.51.100.10')
@@ -140,7 +143,7 @@ describe('auth routes', () => {
     expect(finance.body.mfaRequired).toBe(true);
     expect(finance.body.mfaEnrolled).toBe(false);
 
-    const loggedOut = await agent.post('/api/auth/logout');
+    const loggedOut = await agent.post('/api/auth/logout').send({});
     expect(loggedOut.status).toBe(204);
     const after = await agent.get('/api/auth/me');
     expect(after.status).toBe(401);
@@ -257,8 +260,8 @@ describe('auth routes', () => {
     const email = 'change.me@example.com';
     const id = await insertUser({ name: 'Sam Ndlovu', email, role: 'driver' });
     const ip = '198.51.100.50';
-    const current = request.agent(app);
-    const other = request.agent(app);
+    const current = request.agent(app).set('Origin', TEST_APP_ORIGIN);
+    const other = request.agent(app).set('Origin', TEST_APP_ORIGIN);
     const first = await current
       .post('/api/auth/login')
       .set('X-Forwarded-For', ip)

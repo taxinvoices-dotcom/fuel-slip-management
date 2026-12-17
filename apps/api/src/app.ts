@@ -1,12 +1,21 @@
 import compression from 'compression';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
-import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { stdSerializers, type Logger } from 'pino';
 import { AppError, errorBody } from './lib/errors.ts';
 import { redactRequestUrl } from './lib/request-log.ts';
 import { resolveRequestId } from './lib/request-id.ts';
 import { route } from './middleware/authz.ts';
+import {
+  apiRateLimit,
+  authRateLimit,
+  configuredOrigin,
+  csrfOriginCheck,
+  requireJsonBody,
+  securityHeaders,
+  uploadRateLimit,
+  type SecurityOptions,
+} from './middleware/hardening.ts';
 
 const READY_TIMEOUT_MS = 1000;
 
@@ -17,6 +26,7 @@ export type Queryable = {
 export type AppDeps = {
   db: Queryable;
   logger: Logger;
+  security: SecurityOptions;
   captureException?: (error: unknown) => void;
   session?: RequestHandler;
   mount?: (app: Express) => void;
@@ -91,12 +101,15 @@ export function createApp(deps: AppDeps): Express {
   // WHY: this is first so every later line, including a rejected body, carries the same id.
   app.use(requestIdMiddleware());
 
-  // WHY: helmet's defaults set the browser security headers before any route writes a body.
-  // A later route cannot forget them, because they are already on the response.
-  app.use(helmet());
+  const photoOrigin = configuredOrigin(deps.security.photoStorageOrigin);
+  const appOrigin = configuredOrigin(deps.security.appOrigin);
 
-  // WHY: compression sits after helmet and before the handler so the bytes on the wire are
-  // smaller for a phone on 4G, while the security headers are already attached.
+  // WHY: headers are first so a rejected write still carries them. A later route cannot
+  // forget the policy, because it is already on the response.
+  app.use(securityHeaders(photoOrigin));
+
+  // WHY: compression sits after the security headers and before the handler so the bytes on
+  // the wire are smaller for a phone on 4G, while the headers are already attached.
   app.use(compression());
 
   // WHY: the logger sits before the JSON parser so an oversized or invalid body is still
@@ -141,6 +154,13 @@ export function createApp(deps: AppDeps): Express {
     }),
   );
 
+  // WHY: the address limits run before the body is read. A flood of writes is refused here,
+  // and /healthz is outside /api so a load balancer is not counted.
+  app.use('/api', apiRateLimit());
+  app.use('/api/auth', authRateLimit());
+  app.use(csrfOriginCheck(appOrigin));
+  app.use(requireJsonBody());
+
   // WHY: 100kb is enough for a JSON login or a correction and far too small for a photo.
   // Photos arrive later as multipart with their own limit. A huge JSON body must not tie up the process.
   app.use(express.json({ limit: '100kb' }));
@@ -168,6 +188,10 @@ export function createApp(deps: AppDeps): Express {
   if (deps.session) {
     app.use(deps.session);
   }
+
+  // WHY: the upload limit needs the session user, so it sits after the session middleware
+  // and before the routes. POST /api/slips is counted even though that handler comes later.
+  app.use(uploadRateLimit());
 
   deps.mount?.(app);
 
