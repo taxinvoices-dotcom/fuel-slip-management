@@ -2,8 +2,9 @@ import compression from 'compression';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
-import type { Logger } from 'pino';
+import { stdSerializers, type Logger } from 'pino';
 import { AppError, errorBody } from './lib/errors.ts';
+import { redactRequestUrl } from './lib/request-log.ts';
 import { resolveRequestId } from './lib/request-id.ts';
 import { route } from './middleware/authz.ts';
 
@@ -119,6 +120,7 @@ export function createApp(deps: AppDeps): Express {
           'req.body.code',
           'req.body.backupCode',
           'req.body.backupCodes',
+          'req.query.q',
           'password',
           '*.password',
           '*.currentPassword',
@@ -126,6 +128,15 @@ export function createApp(deps: AppDeps): Express {
           '*.email',
         ],
         censor: '[redacted]',
+      },
+      serializers: {
+        req(incoming) {
+          const serialized = stdSerializers.req(incoming);
+          if (typeof serialized.url === 'string') {
+            serialized.url = redactRequestUrl(serialized.url);
+          }
+          return serialized;
+        },
       },
     }),
   );

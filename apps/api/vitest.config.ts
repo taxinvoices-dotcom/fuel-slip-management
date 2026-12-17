@@ -12,6 +12,7 @@ export default defineConfig({
       'test/auth.test.ts',
       'test/mfa.test.ts',
       'test/authz.test.ts',
+      'test/admin.test.ts',
     ],
     fileParallelism: false,
     testTimeout: 180_000,

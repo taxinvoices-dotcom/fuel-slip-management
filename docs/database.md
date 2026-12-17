@@ -14,21 +14,24 @@ Records are not removed. A user is deactivated, a slip or a credit row is voided
 
 ## Indexes and the query each one serves
 
-| Index                             | Query                                                                  |
-| --------------------------------- | ---------------------------------------------------------------------- |
-| `fuel_slips_totals_idx`           | Sum of amount for a business date and fuel type, ignoring voided slips |
-| `fuel_slips_driver_list_idx`      | One driver's slips, newest upload first, keyset pagination             |
-| `fuel_slips_latest_idx`           | Finance latest-slips list                                              |
-| `fuel_slips_vehicle_date_idx`     | One vehicle's slips on a business date                                 |
-| `fuel_slips_photo_checksum_idx`   | Duplicate photo check                                                  |
-| `fuel_slips_likely_duplicate_idx` | Same driver, same South African day, same amount                       |
-| `fuel_slips_amount_idx`           | Search by amount                                                       |
-| `fuel_slips_review_queue_idx`     | Slips still in `submitted`                                             |
-| `vehicles_registration_key`       | One row per plate                                                      |
-| `engen_credit_effective_idx`      | Latest credit by effective date                                        |
-| `audit_log_entity_idx`            | History of one record                                                  |
-| `audit_log_actor_idx`             | History of one person                                                  |
-| `audit_log_at_idx`                | Newest audit events                                                    |
-| `notification_outbox_pending_idx` | Pending emails by next attempt                                         |
+| Index                              | Query                                                                  |
+| ---------------------------------- | ---------------------------------------------------------------------- |
+| `fuel_slips_totals_idx`            | Sum of amount for a business date and fuel type, ignoring voided slips |
+| `fuel_slips_driver_list_idx`       | One driver's slips, newest upload first, keyset pagination             |
+| `fuel_slips_latest_idx`            | Finance latest-slips list                                              |
+| `fuel_slips_vehicle_date_idx`      | One vehicle's slips on a business date                                 |
+| `fuel_slips_photo_checksum_idx`    | Duplicate photo check                                                  |
+| `fuel_slips_likely_duplicate_idx`  | Same driver, same South African day, same amount                       |
+| `fuel_slips_amount_idx`            | Search by amount                                                       |
+| `fuel_slips_review_queue_idx`      | Slips still in `submitted`                                             |
+| `vehicles_registration_key`        | One row per plate                                                      |
+| `engen_credit_effective_idx`       | Latest credit by effective date                                        |
+| `audit_log_entity_idx`             | History of one record                                                  |
+| `audit_log_actor_idx`              | History of one person                                                  |
+| `audit_log_at_idx`                 | Newest audit events                                                    |
+| `notification_outbox_pending_idx`  | Pending emails by next attempt                                         |
+| `users_list_idx`                   | Admin user list, newest first, keyset pagination                       |
+| `vehicles_list_idx`                | Admin vehicle list, newest first, keyset pagination                    |
+| `vehicles_active_registration_idx` | Active plates in alphabetical order for the submit form                |
 
-The schema test turns sequential scans off and checks that the totals query and the driver list use `fuel_slips_totals_idx` and `fuel_slips_driver_list_idx`.
+The schema test turns sequential scans off and checks that the totals query, the driver list, the admin user list, and the active-plate list use `fuel_slips_totals_idx`, `fuel_slips_driver_list_idx`, `users_list_idx`, and `vehicles_active_registration_idx`.
