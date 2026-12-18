@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { errorBody } from '../../lib/errors.ts';
 import { route } from '../../middleware/authz.ts';
+import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { auditFromRequest, requestId } from './audit-request.ts';
 import {
   clearFailedAttempts,
@@ -519,11 +520,13 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
             [target.id],
           );
           await client.query(`DELETE FROM "session" WHERE sess->'user'->>'id' = $1`, [target.id]);
-          await client.query(
-            `INSERT INTO audit_log (actor_id, actor_role, action, entity_type, entity_id, ip, user_agent, request_id)
-             VALUES ($1, $2, 'mfa_reset', 'user', $3, $4, $5, $6)`,
-            [actor.id, actor.role, target.id, trail.ip, trail.userAgent, trail.requestId],
-          );
+          await record(client, {
+            actor: { id: actor.id, role: actor.role },
+            action: 'mfa_reset',
+            entityType: 'user',
+            entityId: target.id,
+            req: auditRequestFromTrail(trail),
+          });
         });
         res.status(204).end();
       })

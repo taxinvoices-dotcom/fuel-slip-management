@@ -30,6 +30,9 @@ services:
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-fsms}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-fsms_dev_secret}
+      # WHY: a put asks for SSE-S3. This build refuses that header until a local key exists.
+      # The value is a development key, not a production secret. Production uses the AWS default key.
+      MINIO_KMS_SECRET_KEY: local:qrEicnb6csfWU2/HnWfIRCz3g0mGGXWqbrG5ONZyHig=
     ports:
       - '${S3_PORT:-9000}:9000'
       - '${S3_CONSOLE_PORT:-9001}:9001'
@@ -73,8 +76,43 @@ services:
       retries: 20
       start_period: 5s
 
+  worker:
+    # WHY: mail runs in its own process so a slow provider cannot use the API's CPU.
+    # The profile keeps `docker compose up` on the database and the inbox only.
+    # Start it with `docker compose --profile worker up -d worker`.
+    # On a laptop, `npm run worker` is the same process without a Linux install.
+    profiles: ['worker']
+    image: node:26-bookworm
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - fsms_worker_modules:/workspace/node_modules
+    command: ['sh', '-c', 'if [ ! -d node_modules/pg ]; then npm install; fi && npm run worker']
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://fsms:${POSTGRES_PASSWORD:-fsms_dev_password}@postgres:5432/fsms
+      SESSION_SECRET: dev-only-session-secret-change-me-32chars
+      TOTP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+      APP_ORIGIN: http://localhost:5173
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: af-south-1
+      S3_BUCKET: ${S3_BUCKET:-fuel-slips}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-fsms}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-fsms_dev_secret}
+      EMAIL_PROVIDER: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: 'Fuel Slips <slips@localhost>'
+      TZ: Africa/Johannesburg
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+
 volumes:
   fsms_postgres:
     name: fsms_postgres
   fsms_minio:
     name: fsms_minio
+  fsms_worker_modules:

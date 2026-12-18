@@ -222,9 +222,9 @@ export function authRateLimit(): RequestHandler {
 
 /**
  * WHY: each signed-in user may upload 60 slips in 10 minutes. That matches a pump queue
- * and stops one account filling the disk. The slip route is not registered yet. The limit
- * is mounted on POST /api/slips now so the later handler cannot forget it. Requests without
- * a user are counted by address so they cannot share one anonymous bucket.
+ * and stops one account filling the disk. The limit is mounted on POST /api/slips so the
+ * handler cannot forget it. Requests without a user are counted by address so they cannot
+ * share one anonymous bucket.
  */
 export function uploadRateLimit(): RequestHandler {
   const limiter = limited(

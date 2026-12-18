@@ -77,6 +77,14 @@ function isJsonSyntaxError(error: unknown): error is SyntaxError {
   return error instanceof SyntaxError && 'body' in error;
 }
 
+function retryAfterSeconds(error: AppError): number | undefined {
+  if (!('retryAfterSeconds' in error)) {
+    return undefined;
+  }
+  const value = error.retryAfterSeconds;
+  return typeof value === 'number' ? value : undefined;
+}
+
 function isTooLarge(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -213,6 +221,12 @@ export function createApp(deps: AppDeps): Express {
     }
 
     if (error instanceof AppError) {
+      // WHY: a full photo queue answers 503. Retry-After tells the phone to wait five
+      // seconds. Without the header it would resend at once and the queue would stay full.
+      const retryAfter = retryAfterSeconds(error);
+      if (retryAfter !== undefined) {
+        res.setHeader('Retry-After', String(retryAfter));
+      }
       res.status(error.httpStatus).json(errorBody(error.code, error.message, requestId));
       return;
     }

@@ -5,7 +5,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
+import { TEST_APP_ORIGIN, testSecurity, unusedPhotoStorage } from './app-security.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { verifyPassword } from '../src/modules/auth/password.ts';
@@ -55,7 +55,7 @@ describe('admin users and vehicles', () => {
       security: testSecurity,
       session: sessions.handle,
       mount: (expressApp) => {
-        mountRoutes(expressApp, { db: pool, totpKey: TOTP_KEY });
+        mountRoutes(expressApp, { db: pool, totpKey: TOTP_KEY, storage: unusedPhotoStorage });
       },
     });
     adminA = await insertUser('Admin One', 'admin.one@example.com', 'admin');
@@ -180,6 +180,28 @@ describe('admin users and vehicles', () => {
     const next = await driver.get('/api/auth/me');
     expect(next.status).toBe(401);
     expect(next.body.error.code).toBe('UNAUTHENTICATED');
+
+    const disabledAudit = await pool.query(
+      `SELECT action FROM audit_log WHERE entity_id = $1 AND action = 'user_disabled'`,
+      [driverId],
+    );
+    expect(disabledAudit.rowCount).toBe(1);
+    const enabled = await adminAgent.post(`/api/admin/users/${driverId}/enable`).send({});
+    expect(enabled.status).toBe(204);
+    const enabledAudit = await pool.query(
+      `SELECT action FROM audit_log WHERE entity_id = $1 AND action = 'user_enabled'`,
+      [driverId],
+    );
+    expect(enabledAudit.rowCount).toBe(1);
+    const renamed = await adminAgent
+      .patch(`/api/admin/users/${driverId}`)
+      .send({ name: 'Driver Renamed' });
+    expect(renamed.status).toBe(200);
+    const updatedAudit = await pool.query(
+      `SELECT action FROM audit_log WHERE entity_id = $1 AND action = 'user_updated'`,
+      [driverId],
+    );
+    expect(updatedAudit.rowCount).toBe(1);
   });
 
   it('rejects a second plate that differs only by case and spaces', async () => {
@@ -188,6 +210,10 @@ describe('admin users and vehicles', () => {
       .send({ registration: 'CA 123 GP', description: 'Bakkie' });
     expect(created.status).toBe(201);
     expect(created.body.vehicle.registration).toBe('CA123GP');
+    const edited = await adminAgent
+      .patch(`/api/admin/vehicles/${created.body.vehicle.id}`)
+      .send({ description: 'Workshop bakkie' });
+    expect(edited.status).toBe(200);
 
     const duplicate = await adminAgent
       .post('/api/admin/vehicles')
@@ -215,6 +241,17 @@ describe('admin users and vehicles', () => {
     const after = await driver.get('/api/vehicles/active');
     expect(after.body.vehicles).toEqual([]);
     expect(replacement).toBeTruthy();
+    const vehicleAudit = await pool.query<{ action: string }>(
+      `SELECT action FROM audit_log
+       WHERE entity_id = $1 AND action IN ('vehicle_created', 'vehicle_updated', 'vehicle_deactivated')
+       ORDER BY id`,
+      [created.body.vehicle.id],
+    );
+    expect(vehicleAudit.rows.map((row) => row.action)).toEqual([
+      'vehicle_created',
+      'vehicle_updated',
+      'vehicle_deactivated',
+    ]);
   });
 
   it('writes audit rows that do not contain the password or the authenticator secret', async () => {

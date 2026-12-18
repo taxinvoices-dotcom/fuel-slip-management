@@ -1,6 +1,8 @@
 import type { UserRole } from '@fsms/shared';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { withTransaction } from '../../db/tx.ts';
+import type { AuditAction } from '../audit/actions.ts';
+import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { lockDurationMs } from './lockout.ts';
 
 export const INVALID_LOGIN_MESSAGE = 'Email or password is incorrect';
@@ -32,9 +34,6 @@ export type AuditTrail = {
   userAgent: string | null;
   requestId: string;
 };
-
-type AuditAction =
-  'login_failed' | 'login_success' | 'password_changed' | 'mfa_failed' | 'mfa_reset';
 
 /**
  * WHY: finance and admin can see every slip, so the response tells the client a second factor
@@ -185,11 +184,13 @@ async function insertAudit(
   user: AuthUser,
   trail: AuditTrail,
 ): Promise<void> {
-  await client.query(
-    `INSERT INTO audit_log (actor_id, actor_role, action, entity_type, entity_id, ip, user_agent, request_id)
-     VALUES ($1, $2, $3, 'user', $4, $5, $6, $7)`,
-    [user.id, user.role, action, user.id, trail.ip, trail.userAgent, trail.requestId],
-  );
+  await record(client, {
+    actor: { id: user.id, role: user.role },
+    action,
+    entityType: 'user',
+    entityId: user.id,
+    req: auditRequestFromTrail(trail),
+  });
 }
 
 /**

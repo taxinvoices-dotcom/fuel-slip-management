@@ -5,7 +5,7 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
+import { TEST_APP_ORIGIN, testSecurity, unusedPhotoStorage } from './app-security.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import {
@@ -67,7 +67,7 @@ describe('authorisation matrix', () => {
       security: testSecurity,
       session: sessions.handle,
       mount: (expressApp) => {
-        mountRoutes(expressApp, { db: pool, totpKey });
+        mountRoutes(expressApp, { db: pool, totpKey, storage: unusedPhotoStorage });
       },
     });
     const cacheAuth = createAuthRouter({ db: pool, totpKey });

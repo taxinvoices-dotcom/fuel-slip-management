@@ -10,6 +10,7 @@ import { configuredOrigin } from './middleware/hardening.ts';
 import { createPool } from './db/pool.ts';
 import { mountRoutes } from './mount-routes.ts';
 import { createSession } from './modules/auth/session.ts';
+import { createPhotoStorage } from './modules/storage/s3.ts';
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env');
 
@@ -81,6 +82,8 @@ function start(): void {
       mountRoutes(expressApp, {
         db: pool,
         totpKey: Buffer.from(config.totpEncryptionKey, 'base64'),
+        storage: createPhotoStorage(config.s3),
+        weekStartsOn: config.weekStartsOn,
       });
     },
   });
