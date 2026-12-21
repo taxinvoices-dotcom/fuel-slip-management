@@ -5,6 +5,9 @@ name: fsms
 services:
   postgres:
     image: postgres:16
+    # WHY: pg_stat_statements has to be loaded at server start. The migration creates the
+    # extension, and without this flag that statement fails.
+    command: ['postgres', '-c', 'shared_preload_libraries=pg_stat_statements']
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fsms}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fsms_dev_password}

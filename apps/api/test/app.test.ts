@@ -32,6 +32,9 @@ function appWith(db: Queryable, captureException?: (error: unknown) => void) {
       app.get('/boom', () => {
         throw new Error('SELECT secret FROM users');
       });
+      app.get('/pool-busy', () => {
+        throw new Error('timeout exceeded when trying to connect');
+      });
       app.get('/known', () => {
         throw new AppError('TEAPOT', 418, 'Short and stout');
       });
@@ -107,5 +110,20 @@ describe('errors', () => {
     assert.equal(response.status, 418);
     assert.equal(response.body.error.code, 'TEAPOT');
     assert.equal(response.body.error.message, 'Short and stout');
+  });
+
+  it('returns 503 when the pool wait times out', async () => {
+    const captured: unknown[] = [];
+    const response = await request(
+      appWith({ query: async () => ({}) }, (error) => {
+        captured.push(error);
+      }),
+    ).get('/pool-busy');
+
+    assert.equal(response.status, 503);
+    assert.equal(response.headers['retry-after'], '3');
+    assert.equal(response.body.error.code, 'OVERLOADED');
+    assert.equal(JSON.stringify(response.body).includes('timeout exceeded'), false);
+    assert.equal(captured.length, 0);
   });
 });

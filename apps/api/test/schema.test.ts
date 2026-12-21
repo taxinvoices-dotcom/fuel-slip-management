@@ -13,6 +13,7 @@ const indexNames = [
   'fuel_slips_likely_duplicate_idx',
   'fuel_slips_amount_idx',
   'fuel_slips_review_queue_idx',
+  'fuel_slips_vehicle_latest_idx',
   'vehicles_registration_key',
   'engen_credit_effective_idx',
   'audit_log_entity_idx',
@@ -41,7 +42,10 @@ describe('fuel slip schema', () => {
   let databaseUrl = '';
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer('postgres:16').start();
+    // WHY: pg_stat_statements refuses to install unless the server loaded it at start.
+    container = await new PostgreSqlContainer('postgres:16')
+      .withCommand(['postgres', '-c', 'shared_preload_libraries=pg_stat_statements'])
+      .start();
     databaseUrl = container.getConnectionUri();
     pool = new Pool({ connectionString: databaseUrl });
   });
@@ -158,6 +162,48 @@ describe('fuel slip schema', () => {
     const sameDay = await insertSlip(driverId, randomUUID(), '2026-12-01T21:59:00Z');
     expect(nextDay.business_date).toBe('2026-12-02');
     expect(sameDay.business_date).toBe('2026-12-01');
+  });
+
+  it('moves the review tally only when the slip transaction commits', async () => {
+    // WHY: the tally row is the queue every upload updates. The count has to follow the
+    // commit, and a rolled-back insert must leave the badge where it was. Reading inside
+    // the open transaction shows the update waits until commit, so the row is not locked
+    // for the audit and outbox writes that follow the slip insert.
+    const driverId = await insertDriver('tally@example.com');
+    const before = await pool.query<{ awaiting: number }>(
+      `SELECT awaiting FROM fuel_slip_review_tally WHERE id`,
+    );
+    const start = before.rows[0]?.awaiting;
+    expect(start).toEqual(expect.any(Number));
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO fuel_slips (
+           driver_id, fuel_type, amount, photo_key, photo_checksum, photo_bytes, idempotency_key, slip_at
+         ) VALUES ($1, 'petrol', '12.00', $2, $3, 1200, $4, '2026-12-01T10:00:00Z')`,
+        [driverId, `photos/${randomUUID()}`, 'b'.repeat(64), randomUUID()],
+      );
+      const during = await client.query<{ awaiting: number }>(
+        `SELECT awaiting FROM fuel_slip_review_tally WHERE id`,
+      );
+      expect(during.rows[0]?.awaiting).toBe(start);
+      await client.query('ROLLBACK');
+    } finally {
+      client.release();
+    }
+
+    const afterRollback = await pool.query<{ awaiting: number }>(
+      `SELECT awaiting FROM fuel_slip_review_tally WHERE id`,
+    );
+    expect(afterRollback.rows[0]?.awaiting).toBe(start);
+
+    await insertSlip(driverId, randomUUID(), '2026-12-01T10:00:00Z');
+    const afterCommit = await pool.query<{ awaiting: number }>(
+      `SELECT awaiting FROM fuel_slip_review_tally WHERE id`,
+    );
+    expect(afterCommit.rows[0]?.awaiting).toBe((start ?? 0) + 1);
   });
 
   it('blocks audit changes and deletes by the application role', async () => {

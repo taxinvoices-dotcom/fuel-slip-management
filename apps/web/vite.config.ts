@@ -1,7 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { constants } from 'node:zlib';
 import react from '@vitejs/plugin-react';
+import { compression, defineAlgorithm } from 'vite-plugin-compression2';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
@@ -41,12 +43,48 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
         navigateFallback: 'index.html',
         // WHY: /api and photo addresses must not be served from the shell cache or stored for later.
-        // A cached slip would hide a correction, and a stored photo URL expires.
-        navigateFallbackDenylist: [/^\/api\//, /photo/],
+        // A cached slip would hide a correction. Photo URLs are signed links to storage and expire,
+        // so the service worker must not cache them.
+        navigateFallbackDenylist: [/^\/api\//, /\/photo(?:\/|$|\?)/, /[?&]X-Amz-/i],
         runtimeCaching: [],
       },
     }),
+    // WHY: Brotli level 11 is slow, and that cost belongs in the build. The request then
+    // reads the .br or .gz file that already exists. The original file stays, so a browser
+    // that accepts neither encoding still gets the plain asset.
+    compression({
+      algorithms: [
+        'gzip',
+        defineAlgorithm('brotliCompress', {
+          params: {
+            [constants.BROTLI_PARAM_QUALITY]: 11,
+          },
+        }),
+      ],
+      skipIfLargerOrEqual: true,
+    }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        // WHY: the first download is React and the router. Each page stays in the chunk
+        // its import() created, so opening Sign in does not also download finance or admin.
+        // Spreadsheet and PDF libraries stay off this graph. The API builds those files.
+        manualChunks(id) {
+          const normalized = id.replaceAll('\\', '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/react-router/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     // WHY: the browser talks only to this dev server. /api is forwarded to the API on port 3000,

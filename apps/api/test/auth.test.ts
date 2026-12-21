@@ -227,6 +227,26 @@ describe('auth routes', () => {
     expect(success.rows[0]?.n).toBe(1);
   });
 
+  it('counts two overlapping wrong passwords past the lock', async () => {
+    const email = 'race.user@example.com';
+    const id = await insertUser({ name: 'Race User', email, role: 'driver' });
+    await pool.query(`UPDATE users SET failed_attempts = 4 WHERE id = $1`, [id]);
+    const [first, second] = await Promise.all([
+      postLogin(email, WRONG_PASSWORD, '198.51.100.41'),
+      postLogin(email, WRONG_PASSWORD, '198.51.100.42'),
+    ]);
+    expect(first.status).toBe(401);
+    expect(second.status).toBe(401);
+    const row = await pool.query<{ failed_attempts: number; locked_until: Date | null }>(
+      `SELECT failed_attempts, locked_until FROM users WHERE id = $1`,
+      [id],
+    );
+    expect(row.rows[0]?.failed_attempts).toBe(6);
+    expect(row.rows[0]?.locked_until).toBeTruthy();
+    const locked = await postLogin(email, WRONG_PASSWORD, '198.51.100.43');
+    expect(locked.status).toBe(429);
+  });
+
   it('does not sign in an inactive user who knows the password', async () => {
     await insertUser({
       name: 'Inactive User',

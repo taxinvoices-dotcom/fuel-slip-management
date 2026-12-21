@@ -168,22 +168,24 @@ export function findSlipByIdempotency(
  * WHY: the same bytes within 30 days are the same piece of paper photographed again.
  * The oldest row is the one the phone should show. A newer match would hide the original.
  */
-export function findChecksumDuplicate(
-  db: Pool,
-  driverId: string,
-  checksum: string,
-): Promise<StoredSlip | undefined> {
-  return oneSlip(
-    db,
-    `SELECT ${SLIP_COLUMNS}
+/**
+ * WHY: the upload check and the explain script look up the same photo checksum.
+ * A shorter statement in the script would hide a sequential scan of this lookup.
+ */
+export const checksumDuplicateSql = `SELECT ${SLIP_COLUMNS}
      FROM fuel_slips
      WHERE driver_id = $1
        AND photo_checksum = $2
        AND uploaded_at >= now() - interval '30 days'
      ORDER BY uploaded_at ASC, id ASC
-     LIMIT 1`,
-    [driverId, checksum],
-  );
+     LIMIT 1`;
+
+export function findChecksumDuplicate(
+  db: Pool,
+  driverId: string,
+  checksum: string,
+): Promise<StoredSlip | undefined> {
+  return oneSlip(db, checksumDuplicateSql, [driverId, checksum]);
 }
 
 /**
@@ -191,15 +193,11 @@ export function findChecksumDuplicate(
  * is usually the same purchase sent twice. The vehicle is compared only when this upload
  * names one. Without that guard, two bakkies filled for the same amount would be blocked.
  */
-export function findAmountDuplicate(
-  db: Pool,
-  driverId: string,
-  amount: string,
-  vehicleId: string | null,
-): Promise<StoredSlip | undefined> {
-  return oneSlip(
-    db,
-    `SELECT ${SLIP_COLUMNS}
+/**
+ * WHY: the upload check and the explain script compare the same driver, day, and amount.
+ * The vehicle stays optional in both, or two bakkies with one amount would be blocked.
+ */
+export const amountDuplicateSql = `SELECT ${SLIP_COLUMNS}
      FROM fuel_slips
      WHERE driver_id = $1
        AND amount = $2::numeric
@@ -207,9 +205,15 @@ export function findAmountDuplicate(
        AND uploaded_at >= now() - interval '24 hours'
        AND ($3::uuid IS NULL OR vehicle_id = $3)
      ORDER BY uploaded_at ASC, id ASC
-     LIMIT 1`,
-    [driverId, amount, vehicleId],
-  );
+     LIMIT 1`;
+
+export function findAmountDuplicate(
+  db: Pool,
+  driverId: string,
+  amount: string,
+  vehicleId: string | null,
+): Promise<StoredSlip | undefined> {
+  return oneSlip(db, amountDuplicateSql, [driverId, amount, vehicleId]);
 }
 
 /**
@@ -294,13 +298,11 @@ export async function insertSlipBundle(client: PoolClient, slip: NewSlip): Promi
  * enough for a phone and small enough to answer on a weak connection. The driver id is a
  * parameter from the session, never from the query string.
  */
-export async function listOwnSlips(
-  db: Pool,
-  driverId: string,
-  cursor: SlipCursor | null,
-): Promise<{ slips: PublicSlip[]; last: { at: string; id: string } | null; hasMore: boolean }> {
-  const result = await db.query<ListRow>(
-    `SELECT id,
+/**
+ * WHY: the phone list and the explain script page the same way. Twenty-one rows is one
+ * page plus the lookahead, and the driver id is a bound parameter in both.
+ */
+export const ownSlipListSql = `SELECT id,
             amount::text AS amount,
             fuel_type,
             status::text AS status,
@@ -315,9 +317,21 @@ export async function listOwnSlips(
          OR (uploaded_at = $2::timestamptz AND id < $3::uuid)
        )
      ORDER BY uploaded_at DESC, id DESC
-     LIMIT $4`,
-    [driverId, cursor?.at ?? null, cursor?.id ?? null, PAGE_SIZE + 1],
-  );
+     LIMIT $4`;
+
+export const OWN_SLIP_PAGE_SIZE = PAGE_SIZE;
+
+export async function listOwnSlips(
+  db: Pool,
+  driverId: string,
+  cursor: SlipCursor | null,
+): Promise<{ slips: PublicSlip[]; last: { at: string; id: string } | null; hasMore: boolean }> {
+  const result = await db.query<ListRow>(ownSlipListSql, [
+    driverId,
+    cursor?.at ?? null,
+    cursor?.id ?? null,
+    PAGE_SIZE + 1,
+  ]);
   const hasMore = result.rows.length > PAGE_SIZE;
   const page = hasMore ? result.rows.slice(0, PAGE_SIZE) : result.rows;
   const slips = page.map((row) =>

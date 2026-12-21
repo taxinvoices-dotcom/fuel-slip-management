@@ -1,6 +1,7 @@
 import type { Response, Router } from 'express';
 import { Router as createRouter } from 'express';
 import type { Pool } from 'pg';
+import { poolCounts, type PoolCounts } from '../../db/pool.ts';
 import { route } from '../../middleware/authz.ts';
 import { countAwaitingReview, readOutboxMetrics } from '../mail/deliver.ts';
 
@@ -37,7 +38,8 @@ export function createFinanceAlertRouter(deps: { db: Pool }): Router {
     (_req, res, next) => {
       readOutboxMetrics(db)
         .then((metrics) => {
-          sendMetrics(res, metrics);
+          // A non-zero waiting value under normal load means the pool is too small or a query is too slow.
+          sendMetrics(res, { ...metrics, pool: poolCounts(db) });
         })
         .catch(next);
     },
@@ -48,7 +50,11 @@ export function createFinanceAlertRouter(deps: { db: Pool }): Router {
 
 function sendMetrics(
   res: Response,
-  metrics: { pending: number; oldestPendingAgeSeconds: number | null },
+  metrics: {
+    pending: number;
+    oldestPendingAgeSeconds: number | null;
+    pool: PoolCounts;
+  },
 ): void {
   res.status(200).json(metrics);
 }

@@ -14,6 +14,7 @@ import {
   msUntilRetentionSweep,
 } from './modules/storage/sweep.ts';
 import { createPhotoStorage } from './modules/storage/s3.ts';
+import { captureSentry, initSentry } from './sentry.ts';
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env');
 const HEALTH_INTERVAL_MS = 60_000;
@@ -58,20 +59,17 @@ export async function runMailWorker(options: {
 }): Promise<void> {
   const config = loadEnvOrExit();
   const logger = pino({ level: config.nodeEnv === 'production' ? 'info' : 'debug' });
-  const pool = createPool(config.databaseUrl);
+  const pool = createPool(config.databaseUrl, config.dbPoolMax, {
+    statementTimeoutMs: config.dbStatementTimeoutMs,
+    connectionTimeoutMs: config.dbConnectionTimeoutMs,
+  });
   const provider = createEmailProvider(config.email);
   const storage = createPhotoStorage(config.s3);
   let nextSweepAt = Date.now() + msUntilRetentionSweep(Date.now());
   const healthFile =
     options.healthFile ?? process.env.WORKER_HEALTH_FILE ?? resolve(tmpdir(), 'fsms-worker-health');
-  let captureException: ((error: unknown) => void) | undefined;
-  if (config.sentryDsn) {
-    const sentry = await import('@sentry/node');
-    sentry.init({ dsn: config.sentryDsn, sendDefaultPii: false });
-    captureException = (error) => {
-      sentry.captureException(error);
-    };
-  }
+  await initSentry(config.sentryDsn);
+  const captureException = config.sentryDsn ? captureSentry : undefined;
 
   pool.on('error', (error: Error & { code?: string }) => {
     logger.error({ pgCode: error.code }, 'idle database connection closed');

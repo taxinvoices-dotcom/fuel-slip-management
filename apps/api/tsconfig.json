@@ -29,7 +29,12 @@
     "test/credit.test.ts",
     "test/review.test.ts",
     "test/audit.test.ts",
+    "test/concurrency.spec.ts",
     "test/app.test.ts",
+    "test/web-static.test.ts",
+    "test/capacity.test.ts",
+    "test/metrics.test.ts",
+    "test/env.test.ts",
     "test/seed.test.ts",
     "vitest.config.ts"
   ]

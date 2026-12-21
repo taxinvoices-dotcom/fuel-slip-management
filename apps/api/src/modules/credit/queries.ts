@@ -90,13 +90,14 @@ export async function listCredit(pool: Pool): Promise<CreditEntry[]> {
  * could count a slip that was voided between them. A top-up on the same date as a balance snapshot
  * is already included in that snapshot and is not added again. Slips on that date are spend, so they
  * are subtracted. With no balance, the baseline amount is zero and the date is the earliest top-up,
- * and that top-up is counted because it was never inside a snapshot.
+ * and that top-up is counted because it was never inside a snapshot. The explain script runs this
+ * same text, so a plan check cannot pass on a different statement.
  */
-export async function readCreditSummary(pool: Pool): Promise<CreditSummary> {
-  const result = await pool.query<SummaryRow>(
-    `-- A top-up on the same date as a balance snapshot is already included in that snapshot and is not added again.
+export const creditSummarySql = `-- A top-up on the same date as a balance snapshot is already included in that snapshot and is not added again.
      -- Slips on that date are spend and are subtracted. engen_credit_effective_idx orders the latest balance.
-     -- fuel_slips_totals_idx serves slips with business_date on or after the baseline.
+     -- A baseline date the planner cannot see used to scan every slip. The lateral lookup runs
+     -- only when that date exists. OFFSET 0 keeps it under the lookup, and fuel_slips_totals_idx
+     -- serves business_date on or after the baseline. amount is NOT NULL, so the count matches a count of ids.
      WITH latest_balance AS (
        SELECT amount, effective_from
        FROM engen_credit
@@ -144,12 +145,15 @@ export async function readCreditSummary(pool: Pool): Promise<CreditSummary> {
      slips AS (
        SELECT
          COALESCE(sum(slip.amount), 0) AS amount,
-         count(slip.id)::int AS counted
+         count(slip.amount)::int AS counted
        FROM baseline
-       LEFT JOIN fuel_slips AS slip
-         ON baseline.baseline_date IS NOT NULL
-        AND slip.voided_at IS NULL
-        AND slip.business_date >= baseline.baseline_date
+       LEFT JOIN LATERAL (
+         SELECT amount
+         FROM fuel_slips
+         WHERE voided_at IS NULL
+           AND business_date >= baseline.baseline_date
+         OFFSET 0
+       ) AS slip ON baseline.baseline_date IS NOT NULL
      )
      SELECT baseline.baseline_type,
             baseline.baseline_date::text AS baseline_date,
@@ -162,8 +166,14 @@ export async function readCreditSummary(pool: Pool): Promise<CreditSummary> {
             (baseline.baseline_amount + top_ups.amount - slips.amount) < 0 AS overdrawn
      FROM baseline
      CROSS JOIN top_ups
-     CROSS JOIN slips`,
-  );
+     CROSS JOIN slips`;
+
+/**
+ * WHY: finance reads one remaining figure. The SQL stays on creditSummarySql so the explain
+ * script measures this statement and not a shorter copy.
+ */
+export async function readCreditSummary(pool: Pool): Promise<CreditSummary> {
+  const result = await pool.query<SummaryRow>(creditSummarySql);
   const row = result.rows[0];
   if (!row) {
     throw new Error('Credit summary returned no row.');

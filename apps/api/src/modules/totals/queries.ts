@@ -105,19 +105,81 @@ function windowFromRow(row: WindowRow, label: (from: string, to: string) => stri
 }
 
 /**
- * WHY: today, this week, and this month are one scan. Three queries could disagree if a slip
- * arrived between them, and the partial totals index can cover the union of the three windows.
+ * WHY: today, this week, and this month stay one statement, so a slip cannot arrive
+ * between them and change only one window. Each window is its own index-only probe.
+ * One scan of the widest window, filtered with LEAST and GREATEST, took about 80 ms
+ * on the 500,000-slip set. The same month as a plain range finishes in a few milliseconds.
  * business_date is already the Johannesburg day, so this statement does not convert slip_at.
  * to_char keeps the sum as text. A numeric result would become a JavaScript float and lose a cent.
  * Voided slips stay out. A queried slip stays in the total and is also summed on its own.
+ * The explain script runs this same text, so a plan check cannot pass on a different statement.
  */
+export function summarySql(): string {
+  const week = weekStartSql('clock.today', '$1');
+  const match = `
+        voided_at IS NULL
+        AND ($2::uuid IS NULL OR driver_id = $2)
+        AND ($3::uuid IS NULL OR vehicle_id = $3)
+        AND ($4::text IS NULL OR fuel_type = $4::fuel_type)`;
+  // WHY: the three windows share the voided and filter predicates. A second copy would let one window drop a slip the others still count.
+  const probe = (where: string): string => `
+    LEFT JOIN LATERAL (
+      SELECT
+        COALESCE(SUM(amount), 0) AS amount,
+        COUNT(amount)::int AS counted,
+        COALESCE(SUM(amount) FILTER (WHERE status = 'queried'), 0) AS queried
+      FROM fuel_slips
+      WHERE ${match}
+        AND ${where}
+      OFFSET 0
+    )`;
+  return `
+    -- fuel_slips_totals_idx (business_date, fuel_type)
+    -- INCLUDE (amount, driver_id, vehicle_id, status) WHERE voided_at IS NULL.
+    -- One filtered scan of the month took about 80 ms. A day probe, a week probe, and a
+    -- month probe are the same shape as the period totals. OFFSET 0 keeps each one as an
+    -- index-only lookup. Counting amount, which is NOT NULL and included, stays off the heap.
+    WITH clock AS (
+      SELECT (now() AT TIME ZONE 'Africa/Johannesburg')::date AS today
+    ),
+    span AS (
+      SELECT
+        clock.today,
+        ${week} AS week_from,
+        (${week} + 7) AS week_to,
+        date_trunc('month', clock.today)::date AS month_from,
+        (date_trunc('month', clock.today)::date + interval '1 month')::date AS month_to
+      FROM clock
+    )
+    SELECT
+      span.today::text AS today_from,
+      span.today::text AS today_to,
+      to_char(today_slip.amount, '${MONEY}') AS today_amount,
+      today_slip.counted AS today_count,
+      to_char(today_slip.queried, '${MONEY}') AS today_queried,
+      span.week_from::text AS week_from,
+      (span.week_to - 1)::text AS week_to,
+      to_char(week_slip.amount, '${MONEY}') AS week_amount,
+      week_slip.counted AS week_count,
+      to_char(week_slip.queried, '${MONEY}') AS week_queried,
+      span.month_from::text AS month_from,
+      (span.month_to - 1)::text AS month_to,
+      to_char(month_slip.amount, '${MONEY}') AS month_amount,
+      month_slip.counted AS month_count,
+      to_char(month_slip.queried, '${MONEY}') AS month_queried
+    FROM span
+    ${probe('business_date = span.today')} AS today_slip ON true
+    ${probe('business_date >= span.week_from AND business_date < span.week_to')} AS week_slip ON true
+    ${probe('business_date >= span.month_from AND business_date < span.month_to')} AS month_slip ON true
+  `;
+}
+
 export async function readSummary(
   db: Pool,
   filter: TotalsFilter,
   weekStartsOn: number,
   label: (from: string, to: string) => string,
 ): Promise<SummaryTotals> {
-  const week = weekStartSql('clock.today', '$1');
   const result = await db.query<
     WindowRow & {
       today_from: string;
@@ -136,52 +198,7 @@ export async function readSummary(
       month_count: number;
       month_queried: string;
     }
-  >(
-    `
-    -- fuel_slips_totals_idx (business_date, fuel_type) INCLUDE (amount, driver_id, vehicle_id)
-    -- WHERE voided_at IS NULL. The join range is the earliest window start through the latest
-    -- window end, so one index scan feeds all three FILTER sums. A driver or vehicle filter
-    -- uses the included columns. Status is rechecked on the heap for queriedAmount only.
-    WITH clock AS (
-      SELECT (now() AT TIME ZONE 'Africa/Johannesburg')::date AS today
-    ),
-    span AS (
-      SELECT
-        clock.today,
-        ${week} AS week_from,
-        (${week} + 7) AS week_to,
-        date_trunc('month', clock.today)::date AS month_from,
-        (date_trunc('month', clock.today)::date + interval '1 month')::date AS month_to
-      FROM clock
-    )
-    SELECT
-      span.today::text AS today_from,
-      span.today::text AS today_to,
-      to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.business_date = span.today), 0), '${MONEY}') AS today_amount,
-      COUNT(slips.id) FILTER (WHERE slips.business_date = span.today)::int AS today_count,
-      to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.business_date = span.today AND slips.status = 'queried'), 0), '${MONEY}') AS today_queried,
-      span.week_from::text AS week_from,
-      (span.week_to - 1)::text AS week_to,
-      to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.business_date >= span.week_from AND slips.business_date < span.week_to), 0), '${MONEY}') AS week_amount,
-      COUNT(slips.id) FILTER (WHERE slips.business_date >= span.week_from AND slips.business_date < span.week_to)::int AS week_count,
-      to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.business_date >= span.week_from AND slips.business_date < span.week_to AND slips.status = 'queried'), 0), '${MONEY}') AS week_queried,
-      span.month_from::text AS month_from,
-      (span.month_to - 1)::text AS month_to,
-      to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.business_date >= span.month_from AND slips.business_date < span.month_to), 0), '${MONEY}') AS month_amount,
-      COUNT(slips.id) FILTER (WHERE slips.business_date >= span.month_from AND slips.business_date < span.month_to)::int AS month_count,
-      to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.business_date >= span.month_from AND slips.business_date < span.month_to AND slips.status = 'queried'), 0), '${MONEY}') AS month_queried
-    FROM span
-    LEFT JOIN fuel_slips AS slips
-      ON slips.voided_at IS NULL
-     AND slips.business_date >= LEAST(span.today, span.week_from, span.month_from)
-     AND slips.business_date < GREATEST(span.today + 1, span.week_to, span.month_to)
-     AND ($2::uuid IS NULL OR slips.driver_id = $2)
-     AND ($3::uuid IS NULL OR slips.vehicle_id = $3)
-     AND ($4::text IS NULL OR slips.fuel_type = $4::fuel_type)
-    GROUP BY span.today, span.week_from, span.week_to, span.month_from, span.month_to
-    `,
-    [weekStartsOn, filter.driverId, filter.vehicleId, filter.fuelType],
-  );
+  >(summarySql(), [weekStartsOn, filter.driverId, filter.vehicleId, filter.fuelType]);
   const row = result.rows[0];
   if (row === undefined) {
     throw new Error('Summary totals returned no row.');
@@ -257,7 +274,7 @@ const SLIP_MATCH = `
  * days of a week add up to the week, including the Sunday night that belongs to Monday.
  * The same partial totals index serves the date range. Fuel type is the index's second column.
  */
-function periodSql(groupBy: PeriodTotals['groupBy']): string {
+export function periodSql(groupBy: PeriodTotals['groupBy']): string {
   const bounds = PERIOD_BOUNDS('$2');
   if (groupBy === 'none') {
     return `
@@ -270,7 +287,7 @@ function periodSql(groupBy: PeriodTotals['groupBy']): string {
         bounds.range_from::text AS from_date,
         (bounds.range_to - 1)::text AS to_date,
         to_char(COALESCE(SUM(slips.amount), 0), '${MONEY}') AS amount,
-        COUNT(slips.id)::int AS count,
+        COUNT(slips.amount)::int AS count,
         to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.status = 'queried'), 0), '${MONEY}') AS queried_amount
       FROM bounds
       LEFT JOIN fuel_slips AS slips ON ${SLIP_MATCH}
@@ -289,7 +306,7 @@ function periodSql(groupBy: PeriodTotals['groupBy']): string {
         bounds.range_from::text AS from_date,
         (bounds.range_to - 1)::text AS to_date,
         to_char(COALESCE(SUM(slips.amount), 0), '${MONEY}') AS amount,
-        COUNT(slips.id)::int AS count,
+        COUNT(slips.amount)::int AS count,
         to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.status = 'queried'), 0), '${MONEY}') AS queried_amount
       FROM bounds
       CROSS JOIN (VALUES ('diesel'), ('petrol')) AS fuels(fuel)
@@ -313,7 +330,7 @@ function periodSql(groupBy: PeriodTotals['groupBy']): string {
         bounds.range_from::text AS from_date,
         (bounds.range_to - 1)::text AS to_date,
         to_char(COALESCE(SUM(slips.amount), 0), '${MONEY}') AS amount,
-        COUNT(slips.id)::int AS count,
+        COUNT(slips.amount)::int AS count,
         to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.status = 'queried'), 0), '${MONEY}') AS queried_amount
       FROM bounds
       JOIN fuel_slips AS slips ON ${SLIP_MATCH}
@@ -332,7 +349,7 @@ function periodSql(groupBy: PeriodTotals['groupBy']): string {
       bounds.range_from::text AS from_date,
       (bounds.range_to - 1)::text AS to_date,
       to_char(COALESCE(SUM(slips.amount), 0), '${MONEY}') AS amount,
-      COUNT(slips.id)::int AS count,
+      COUNT(slips.amount)::int AS count,
       to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.status = 'queried'), 0), '${MONEY}') AS queried_amount
     FROM bounds
     JOIN fuel_slips AS slips ON ${SLIP_MATCH}
@@ -417,13 +434,15 @@ export async function readPeriod(
  * Dropping the empty days would make a quiet Tuesday look like it never happened.
  * Each bucket is a lateral lookup on fuel_slips_totals_idx. OFFSET 0 stops the planner
  * from unnesting that lookup and hashing all 500,000 slips for a chart of a few hundred days.
+ * fuel_slip_buckets prices the chart at 31 rows. generate_series of a parameter is priced
+ * at about 1000, which turns on JIT, and compiling that plan takes longer than the probes.
  * The range is half-open at the exclusive end, and it is clipped to the requested dates
  * so a week bucket does not pull in a slip from outside the chart.
  */
-function seriesSql(granularity: SeriesTotals['granularity']): string {
+export function seriesSql(granularity: SeriesTotals['granularity']): string {
   const sums = `
         to_char(COALESCE(SUM(slips.amount), 0), '${MONEY}') AS amount,
-        COUNT(slips.id)::int AS count,
+        COUNT(slips.amount)::int AS count,
         to_char(COALESCE(SUM(slips.amount) FILTER (WHERE slips.status = 'queried'), 0), '${MONEY}') AS queried_amount`;
   const filters = `
          AND ($3::uuid IS NULL OR fuel_slips.driver_id = $3)
@@ -435,9 +454,9 @@ function seriesSql(granularity: SeriesTotals['granularity']): string {
       SELECT
         days.bucket::text AS start,
         ${sums}
-      FROM generate_series($1::date, $2::date, interval '1 day') AS days(bucket)
+      FROM fuel_slip_buckets($1::date, $2::date, interval '1 day') AS days(bucket)
       LEFT JOIN LATERAL (
-        SELECT amount, id, status
+        SELECT amount, status
         FROM fuel_slips
         WHERE business_date = days.bucket::date
           AND voided_at IS NULL
@@ -457,9 +476,9 @@ function seriesSql(granularity: SeriesTotals['granularity']): string {
       SELECT
         weeks.bucket::text AS start,
         ${sums}
-      FROM generate_series((${first}), (${last}), interval '1 week') AS weeks(bucket)
+      FROM fuel_slip_buckets((${first})::date, (${last})::date, interval '1 week') AS weeks(bucket)
       LEFT JOIN LATERAL (
-        SELECT amount, id, status
+        SELECT amount, status
         FROM fuel_slips
         WHERE business_date >= weeks.bucket::date
           AND business_date < weeks.bucket::date + 7
@@ -479,13 +498,13 @@ function seriesSql(granularity: SeriesTotals['granularity']): string {
     SELECT
       months.bucket::text AS start,
       ${sums}
-    FROM generate_series(
+    FROM fuel_slip_buckets(
       date_trunc('month', $1::date)::date,
       date_trunc('month', $2::date)::date,
       interval '1 month'
     ) AS months(bucket)
     LEFT JOIN LATERAL (
-      SELECT amount, id, status
+      SELECT amount, status
       FROM fuel_slips
       WHERE business_date >= months.bucket::date
         AND business_date < (months.bucket::date + interval '1 month')::date

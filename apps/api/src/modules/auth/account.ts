@@ -196,7 +196,10 @@ async function insertAudit(
 /**
  * WHY: the failure count and the audit row commit together. A count without the row would
  * lock someone and leave no trace. A row without the count would let the next attempt start
- * from zero. The lock time is computed from the new total, not from this process's memory.
+ * from zero. Two wrong passwords can both read 4 and both write 5 if this process adds one
+ * and stores that number. The database adds one and returns the stored count. The lock time
+ * is chosen in the same statement. A count that is not a multiple of five keeps the lock the
+ * other request just wrote, instead of clearing it.
  */
 export async function recordFailedLogin(
   db: Pool,
@@ -205,14 +208,30 @@ export async function recordFailedLogin(
   trail: AuditTrail,
   action: 'login_failed' | 'mfa_failed' = 'login_failed',
 ): Promise<void> {
-  const nextAttempts = user.failedAttempts + 1;
-  const duration = lockDurationMs(nextAttempts);
-  const lockedUntil = duration === null ? null : new Date(now.getTime() + duration);
+  const atFive = lockDurationMs(5);
+  const atTen = lockDurationMs(10);
+  const atFifteen = lockDurationMs(15);
+  if (atFive === null || atTen === null || atFifteen === null) {
+    throw new Error('Lock duration is missing.');
+  }
+  const lockAt = (duration: number): Date => new Date(now.getTime() + duration);
   await withTransaction(db, async (client) => {
-    await client.query(
-      `UPDATE users SET failed_attempts = failed_attempts + 1, locked_until = $2 WHERE id = $1`,
-      [user.id, lockedUntil],
+    const updated = await client.query<{ failed_attempts: number }>(
+      `UPDATE users
+       SET failed_attempts = failed_attempts + 1,
+           locked_until = CASE
+             WHEN (failed_attempts + 1) % 5 <> 0 THEN locked_until
+             WHEN (failed_attempts + 1) = 5 THEN $2
+             WHEN (failed_attempts + 1) = 10 THEN $3
+             ELSE $4
+           END
+       WHERE id = $1
+       RETURNING failed_attempts`,
+      [user.id, lockAt(atFive), lockAt(atTen), lockAt(atFifteen)],
     );
+    if (updated.rows[0]?.failed_attempts === undefined) {
+      throw new Error('Failed login did not update a user.');
+    }
     await insertAudit(client, action, user, trail);
   });
 }

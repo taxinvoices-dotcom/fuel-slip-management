@@ -5,6 +5,8 @@ import type { AuditAction } from '../audit/actions.ts';
 import { record, type AuditRequest } from '../audit/record.ts';
 
 const PAGE_SIZE = 50;
+
+export const FINANCE_SLIP_PAGE_SIZE = PAGE_SIZE;
 const MONEY = 'FM999999999990.00';
 
 export type SlipFilters = {
@@ -240,6 +242,18 @@ export function slipWhere(filters: SlipFilters, params: unknown[]): string {
 }
 
 /**
+ * WHY: the search handler and the explain script must share this statement.
+ * A second copy would let a plan check pass on a query finance does not run.
+ */
+export function financeSearchSql(where: string, limitPlaceholder: string): string {
+  return `${SLIP_SELECT}
+     ${SLIP_FROM}
+     WHERE ${where}
+     ORDER BY s.uploaded_at DESC, s.id DESC
+     LIMIT ${limitPlaceholder}`;
+}
+
+/**
  * WHY: the page is the newest 50 slips that match, read from fuel_slips_latest_idx
  * (uploaded_at, id). A count of the whole table would scan every slip on every page.
  * The caller asks for the filtered total in a second statement only when they need it.
@@ -260,11 +274,7 @@ export async function searchSlips(
   }
   params.push(PAGE_SIZE + 1);
   const result = await pool.query<SlipRow>(
-    `${SLIP_SELECT}
-     ${SLIP_FROM}
-     WHERE ${where}${cursorSql}
-     ORDER BY s.uploaded_at DESC, s.id DESC
-     LIMIT $${params.length}`,
+    financeSearchSql(`${where}${cursorSql}`, `$${params.length}`),
     params,
   );
   const hasMore = result.rows.length > PAGE_SIZE;

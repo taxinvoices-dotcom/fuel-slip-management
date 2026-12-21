@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import pLimit from 'p-limit';
 import sharp from 'sharp';
 import { AppError } from '../../lib/errors.ts';
+import { noteImageQueueRejected, registerImageQueueLength } from '../../metrics.ts';
 
 const ALLOWED_FORMATS = new Set(['jpeg', 'png', 'webp']);
 const MAX_EDGE_PX = 8000;
@@ -29,6 +30,7 @@ export type ProcessedPhoto = {
  */
 sharp.concurrency(SHARP_THREADS);
 const photoQueue = pLimit(QUEUE_SIZE);
+registerImageQueueLength(() => photoQueue.pendingCount + photoQueue.activeCount);
 
 export class PhotoBusyError extends AppError {
   readonly retryAfterSeconds = PHOTO_RETRY_AFTER_SECONDS;
@@ -40,11 +42,29 @@ export class PhotoBusyError extends AppError {
 }
 
 /**
+ * WHY: twenty waiting photos is the production cap. The scale test sets
+ * PHOTO_QUEUE_WAITING_MAX so a hundred slips can be in flight on one process.
+ * A value that is not a whole number from 1 to 1000 keeps twenty, so a typo cannot
+ * open an unbounded queue.
+ */
+export function photoQueueWaitingMax(raw = process.env.PHOTO_QUEUE_WAITING_MAX): number {
+  if (raw === undefined || raw.length === 0) {
+    return PHOTO_QUEUE_WAITING_MAX;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 1000) {
+    return PHOTO_QUEUE_WAITING_MAX;
+  }
+  return value;
+}
+
+/**
  * WHY: the queue length is checked before a new buffer is accepted. Twenty jobs may
  * wait. One more than that is refused so a stuck phone cannot pile images in memory.
+ * The second argument is the cap for this process. The default stays twenty.
  */
-export function photoQueueIsBusy(waiting: number): boolean {
-  return waiting > PHOTO_QUEUE_WAITING_MAX;
+export function photoQueueIsBusy(waiting: number, max = PHOTO_QUEUE_WAITING_MAX): boolean {
+  return waiting > max;
 }
 
 /**
@@ -53,7 +73,8 @@ export function photoQueueIsBusy(waiting: number): boolean {
  * waiting line throws before the buffer is stored on that line.
  */
 export function processPhoto(buffer: Buffer): Promise<ProcessedPhoto> {
-  if (photoQueueIsBusy(photoQueue.pendingCount)) {
+  if (photoQueueIsBusy(photoQueue.pendingCount, photoQueueWaitingMax())) {
+    noteImageQueueRejected();
     return Promise.reject(new PhotoBusyError());
   }
   return photoQueue(() => processQueuedPhoto(buffer));

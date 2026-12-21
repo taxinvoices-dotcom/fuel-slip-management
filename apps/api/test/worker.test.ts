@@ -226,7 +226,7 @@ describe('notification worker', () => {
     expect(row.rows[0]?.status).toBe('sent');
   });
 
-  it('counts slips awaiting review on the partial index and reports the queue', async () => {
+  it('counts slips awaiting review and reports the queue', async () => {
     const before = await countAwaitingReview(pool);
     const waiting = (await insertSlip('9.00')).id;
     const voided = (await insertSlip('9.10')).id;

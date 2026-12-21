@@ -160,30 +160,43 @@ async function markSent(client: PoolClient, id: string): Promise<void> {
   );
 }
 
+/**
+ * WHY: the claim holds this row with FOR UPDATE SKIP LOCKED until the transaction ends, so
+ * a second worker cannot send it. The count is still added in SQL and returned. Writing the
+ * number this process remembers would store a stale total. The returned count picks the wait
+ * or the final failure. Both writes stay on the locked row.
+ */
 async function markFailedAttempt(
   client: PoolClient,
   row: OutboxClaim,
   error: unknown,
   captureException?: (error: unknown) => void,
 ): Promise<void> {
-  const attempts = row.attempts + 1;
   const message = redactEmailAddresses(errorText(error)).slice(0, ERROR_MAX);
+  const updated = await client.query<{ attempts: number }>(
+    `UPDATE notification_outbox
+     SET attempts = attempts + 1, last_error = $2
+     WHERE id = $1::bigint
+     RETURNING attempts`,
+    [row.id, message],
+  );
+  const attempts = updated.rows[0]?.attempts;
+  if (attempts === undefined) {
+    return;
+  }
   if (attempts >= MAX_DELIVERY_ATTEMPTS) {
-    await client.query(
-      `UPDATE notification_outbox
-       SET status = 'failed', attempts = $2, last_error = $3
-       WHERE id = $1::bigint`,
-      [row.id, attempts, message],
-    );
+    await client.query(`UPDATE notification_outbox SET status = 'failed' WHERE id = $1::bigint`, [
+      row.id,
+    ]);
     captureException?.(new Error(`Notification ${row.id} failed after ${attempts} attempts.`));
     return;
   }
   const minutes = backoffMinutes(attempts);
   await client.query(
     `UPDATE notification_outbox
-     SET attempts = $2, last_error = $3, next_attempt_at = now() + make_interval(mins => $4)
+     SET next_attempt_at = now() + make_interval(mins => $2)
      WHERE id = $1::bigint`,
-    [row.id, attempts, message, minutes],
+    [row.id, minutes],
   );
 }
 
@@ -218,15 +231,14 @@ export async function readOutboxMetrics(db: Pool): Promise<OutboxMetrics> {
 }
 
 /**
- * WHY: the badge is the review queue. Voided slips are not waiting, and a queried or
- * verified slip has already left submitted. status = submitted is the predicate of
- * fuel_slips_review_queue_idx, so this count can use that index.
+ * WHY: the badge is the review queue. Counting submitted slips on the 500,000-row set
+ * read every index entry and took about 127 ms. The tally is one row, kept by a trigger
+ * in the same transaction as the slip change, so a rolled-back upload does not move the
+ * badge. The explain script runs this same text.
  */
+export const reviewQueueCountSql = `SELECT awaiting FROM fuel_slip_review_tally`;
+
 export async function countAwaitingReview(db: Pool): Promise<number> {
-  const result = await db.query<{ awaiting: number }>(
-    `SELECT count(*)::int AS awaiting
-     FROM fuel_slips
-     WHERE status = 'submitted' AND voided_at IS NULL`,
-  );
+  const result = await db.query<{ awaiting: number }>(reviewQueueCountSql);
   return result.rows[0]?.awaiting ?? 0;
 }

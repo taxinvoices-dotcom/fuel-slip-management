@@ -1,0 +1,200 @@
+# WHY: this stack is a second project, fsms-scale, so it does not attach to the laptop
+# database or its volumes. Two API containers, one worker, and a proxy are what the
+# concurrency test drives. The dev compose file stays one of each and does not publish
+# these ports.
+name: fsms-scale
+
+x-api-env: &api-env
+  NODE_ENV: development
+  # WHY: the same thread pool as the image. Argon2 and sharp share it. 4 would stall a login behind a photo.
+  UV_THREADPOOL_SIZE: '8'
+  PORT: '3000'
+  DATABASE_URL: postgresql://fsms:fsms_dev_password@postgres:5432/fsms
+  # WHY: each insert locks the one review tally row, so a burst holds a connection until
+  # that queue finishes. The default 5s statement timeout cancels the waiter (57014).
+  # Checkout waits the same 30s as the statement. A shorter wait returns 503 while the
+  # holder is still allowed to run. Two API pools of 100 stay under max_connections 300.
+  # The worker overrides the pool size back down. A normal deploy leaves the defaults.
+  DB_POOL_MAX: '100'
+  DB_STATEMENT_TIMEOUT_MS: '30000'
+  DB_CONNECTION_TIMEOUT_MS: '30000'
+  SESSION_SECRET: dev-only-session-secret-change-me-32chars
+  TOTP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+  APP_ORIGIN: http://127.0.0.1:${SCALE_PROXY_PORT:-8088}
+  S3_ENDPOINT: http://minio:9000
+  S3_REGION: af-south-1
+  S3_BUCKET: fuel-slips
+  S3_ACCESS_KEY: fsms
+  S3_SECRET_KEY: fsms_dev_secret
+  EMAIL_PROVIDER: smtp
+  SMTP_HOST: mailpit
+  SMTP_PORT: '1025'
+  SMTP_FROM: Fuel Slips <slips@localhost>
+  TZ: Africa/Johannesburg
+  WEEK_STARTS_ON: '1'
+  # WHY: twenty waiting photos is the production cap and would answer 503 to this test.
+  # 250 lets one container accept the whole burst. Unset, the API keeps twenty.
+  PHOTO_QUEUE_WAITING_MAX: '250'
+
+x-api: &api
+  image: node:26-bookworm
+  working_dir: /workspace
+  volumes:
+    - .:/workspace
+    - fsms_scale_modules:/workspace/node_modules
+  environment:
+    <<: *api-env
+  command: ['npm', 'run', 'start', '-w', '@fsms/api']
+  depends_on:
+    modules:
+      condition: service_completed_successfully
+    postgres:
+      condition: service_healthy
+    minio-init:
+      condition: service_completed_successfully
+    mailpit:
+      condition: service_healthy
+  healthcheck:
+    # WHY: /healthz does not need a migrated schema. The test migrates, then calls the proxy.
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+      ]
+    interval: 5s
+    timeout: 5s
+    retries: 30
+    start_period: 20s
+
+services:
+  postgres:
+    image: postgres:16
+    command:
+      ['postgres', '-c', 'shared_preload_libraries=pg_stat_statements', '-c', 'max_connections=300']
+    environment:
+      POSTGRES_USER: fsms
+      POSTGRES_PASSWORD: fsms_dev_password
+      POSTGRES_DB: fsms
+    ports:
+      - '${SCALE_POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - fsms_scale_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fsms -d fsms']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  minio:
+    image: pgsty/silo:latest
+    command: server /data --console-address ':9001'
+    environment:
+      MINIO_ROOT_USER: fsms
+      MINIO_ROOT_PASSWORD: fsms_dev_secret
+      MINIO_KMS_SECRET_KEY: local:qrEicnb6csfWU2/HnWfIRCz3g0mGGXWqbrG5ONZyHig=
+    ports:
+      - '${SCALE_S3_PORT:-9100}:9000'
+    volumes:
+      - fsms_scale_minio:/data
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  minio-init:
+    image: pgsty/silo:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: http://fsms:fsms_dev_secret@minio:9000
+    entrypoint: ['/bin/sh', '-c']
+    command: ['mc mb --ignore-existing local/fuel-slips']
+    restart: 'no'
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - '${SCALE_SMTP_PORT:-1125}:1025'
+      - '${SCALE_MAILPIT_PORT:-8125}:8025'
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  modules:
+    # WHY: argon2 and sharp must be built for Linux. The laptop's node_modules are Windows
+    # binaries and cannot run in the container. One install fills the volume. Later starts
+    # skip it. The volume hides the host node_modules, so this does not replace them.
+    image: node:26-bookworm
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - fsms_scale_modules:/workspace/node_modules
+    command: ['sh', '-c', 'if [ ! -d node_modules/pg ]; then npm ci; fi']
+    restart: 'no'
+
+  api-a:
+    <<: *api
+    ports:
+      - '${SCALE_API_A_PORT:-3111}:3000'
+
+  api-b:
+    <<: *api
+    ports:
+      - '${SCALE_API_B_PORT:-3112}:3000'
+
+  worker:
+    image: node:26-bookworm
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - fsms_scale_modules:/workspace/node_modules
+    environment:
+      <<: *api-env
+      # WHY: the worker does not take the burst. Leaving it at 100 would use connections the APIs need.
+      DB_POOL_MAX: '4'
+    command: ['npm', 'run', 'worker', '-w', '@fsms/api']
+    depends_on:
+      modules:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+
+  proxy:
+    image: caddy:2-alpine
+    ports:
+      - '${SCALE_PROXY_PORT:-8088}:80'
+    volumes:
+      - ./deploy/Caddyfile.scale:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api-a:
+        condition: service_healthy
+      api-b:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '-', 'http://127.0.0.1/healthz']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+volumes:
+  fsms_scale_postgres:
+    name: fsms_scale_postgres
+  fsms_scale_minio:
+    name: fsms_scale_minio
+  fsms_scale_modules:
+    name: fsms_scale_modules

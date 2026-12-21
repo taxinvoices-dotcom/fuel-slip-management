@@ -10,6 +10,7 @@ import {
   PHOTO_RETRY_AFTER_SECONDS,
   PhotoBusyError,
   photoQueueIsBusy,
+  photoQueueWaitingMax,
   processPhoto,
 } from '../src/modules/storage/image.ts';
 import { photoObjectKey } from '../src/modules/storage/key.ts';
@@ -155,6 +156,10 @@ describe('photo processing', () => {
   it('refuses a new photo when more than 20 jobs are already waiting', () => {
     assert.equal(photoQueueIsBusy(PHOTO_QUEUE_WAITING_MAX), false);
     assert.equal(photoQueueIsBusy(PHOTO_QUEUE_WAITING_MAX + 1), true);
+    assert.equal(photoQueueIsBusy(100, 250), false);
+    assert.equal(photoQueueWaitingMax(undefined), PHOTO_QUEUE_WAITING_MAX);
+    assert.equal(photoQueueWaitingMax('250'), 250);
+    assert.equal(photoQueueWaitingMax('nope'), PHOTO_QUEUE_WAITING_MAX);
     const busy = new PhotoBusyError();
     assert.equal(busy.httpStatus, 503);
     assert.equal(busy.retryAfterSeconds, PHOTO_RETRY_AFTER_SECONDS);

@@ -183,11 +183,19 @@ async function enableTotp(
   });
 }
 
-async function rememberTotpStep(db: Pool, userId: string, timeStep: number): Promise<void> {
-  await db.query(
-    `UPDATE users SET totp_last_step = $2, failed_attempts = 0, locked_until = NULL WHERE id = $1`,
+/**
+ * WHY: two requests can both see an older step and both accept the same code. The update
+ * moves the step only forward. The loser changes no row, so it does not clear the failure
+ * count the first request already cleared, and the caller treats the code as reused.
+ */
+async function rememberTotpStep(db: Pool, userId: string, timeStep: number): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE users
+     SET totp_last_step = $2, failed_attempts = 0, locked_until = NULL
+     WHERE id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2)`,
     [userId, timeStep],
   );
+  return (result.rowCount ?? 0) === 1;
 }
 
 /**
@@ -409,7 +417,11 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
           res.status(200).json({ backupCodes: enabled ? issued.codes : [] });
           return;
         }
-        await rememberTotpStep(db, user.id, checked.timeStep);
+        const remembered = await rememberTotpStep(db, user.id, checked.timeStep);
+        if (!remembered) {
+          sendError(res, 401, 'CODE_REUSED', 'That code was already used.');
+          return;
+        }
         markSessionVerified(req);
         res.status(200).json({ backupCodes: [] });
       })
@@ -463,7 +475,11 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
               sendError(res, 401, 'INVALID_CREDENTIALS', CODE_MESSAGE);
               return;
             }
-            await rememberTotpStep(db, user.id, checked.timeStep);
+            const remembered = await rememberTotpStep(db, user.id, checked.timeStep);
+            if (!remembered) {
+              sendError(res, 401, 'CODE_REUSED', 'That code was already used.');
+              return;
+            }
             markSessionVerified(req);
             res.status(200).json({ ok: true });
             return;
