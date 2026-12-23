@@ -60,5 +60,6 @@ export const authzMatrix: Record<string, Record<Actor, number>> = {
   'POST /api/finance/slips/:id/void': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'POST /api/slips': { anonymous: 401, driver: 400, finance: 403, admin: 403 },
   'GET /api/slips/mine': { anonymous: 401, driver: 200, finance: 403, admin: 403 },
+  'GET /api/slips/:id/photo-url': { anonymous: 401, driver: 404, finance: 403, admin: 403 },
   'GET /api/slips/:id': { anonymous: 401, driver: 404, finance: 403, admin: 403 },
 };

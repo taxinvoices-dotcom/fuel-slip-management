@@ -450,7 +450,10 @@ describe('slip upload and reads', () => {
     expect(mine.body.slips[0].id).toBe(newer.body.id);
     expect(mine.body.slips[1].id).toBe(older.body.id);
     expect(mine.body.slips.some((slip: { id: string }) => slip.id === theirs.body.id)).toBe(false);
-    expect(Object.keys(mine.body.slips[0]).sort()).toEqual(PUBLIC_KEYS);
+    expect(Object.keys(mine.body.slips[0]).sort()).toEqual(
+      [...PUBLIC_KEYS, 'vehicleRegistration'].sort(),
+    );
+    expect(mine.body.slips[0].vehicleRegistration).toBeNull();
 
     const other = await request(app)
       .get('/api/slips/mine')
@@ -471,7 +474,11 @@ describe('slip upload and reads', () => {
       .set('Origin', TEST_APP_ORIGIN)
       .set('Cookie', driverCookie);
     expect(owner.status).toBe(200);
-    expect(owner.body).toEqual(newer.body);
+    expect(owner.body).toEqual({
+      ...newer.body,
+      vehicleRegistration: null,
+      notes: null,
+    });
 
     const finance = await request(app)
       .get(`/api/slips/${newer.body.id}`)
@@ -481,6 +488,36 @@ describe('slip upload and reads', () => {
     expect(finance.body.id).toBe(newer.body.id);
     const key = await photoKeyFor(newer.body.id);
     expect(JSON.stringify(finance.body)).not.toContain(key);
+
+    const originalSign = storage.getSignedPhotoUrl.bind(storage);
+    storage.getSignedPhotoUrl = async (photoKey, seconds) => {
+      const viewed = await pool.query(
+        `SELECT 1 FROM audit_log WHERE action = 'photo_viewed' AND entity_id = $1`,
+        [newer.body.id],
+      );
+      expect(viewed.rowCount).toBe(1);
+      return originalSign(photoKey, seconds);
+    };
+    try {
+      const ownPhoto = await request(app)
+        .get(`/api/slips/${newer.body.id}/photo-url`)
+        .set('Origin', TEST_APP_ORIGIN)
+        .set('Cookie', driverCookie);
+      expect(ownPhoto.status).toBe(200);
+      expect(ownPhoto.body.expiresInSeconds).toBe(60);
+      expect(typeof ownPhoto.body.url).toBe('string');
+      expect(Object.keys(ownPhoto.body).sort()).toEqual(['expiresInSeconds', 'url']);
+      expect(ownPhoto.body.photoKey).toBeUndefined();
+    } finally {
+      storage.getSignedPhotoUrl = originalSign;
+    }
+
+    const otherPhoto = await request(app)
+      .get(`/api/slips/${newer.body.id}/photo-url`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', otherCookie);
+    expect(otherPhoto.status).toBe(404);
+    expect(otherPhoto.body.error.code).toBe('NOT_FOUND');
 
     const admin = await request(app)
       .get(`/api/slips/${newer.body.id}`)

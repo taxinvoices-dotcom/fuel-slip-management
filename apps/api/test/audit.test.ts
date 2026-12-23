@@ -252,6 +252,41 @@ describe('audit log', () => {
     const ours = pageIds.filter((id) => id.startsWith(marker));
     expect(new Set(ours).size).toBe(51);
     expect(ours).toContain(ids[0]);
+    // WHY: the page boundary sits inside one millisecond. A cursor built from a JavaScript
+    // date drops those microseconds, and the next page then misses the older row.
+    const microMarker = `micro-${randomUUID()}`;
+    await pool.query(
+      `INSERT INTO audit_log (at, actor_id, actor_role, action, entity_type, entity_id, request_id)
+       SELECT CASE
+                WHEN series < 49 THEN timestamptz '2098-06-01 12:00:01+00'
+                WHEN series = 49 THEN timestamptz '2098-06-01 12:00:00.000200+00'
+                ELSE timestamptz '2098-06-01 12:00:00.000100+00'
+              END,
+              $1::uuid, 'admin', 'vehicle_updated', 'vehicle', $1::text, $2 || '-' || series::text
+       FROM generate_series(0, 50) AS series`,
+      [adminId, microMarker],
+    );
+    const microFirst = await request(app)
+      .get('/api/admin/audit')
+      .query({ action: 'vehicle_updated', entity: 'vehicle', actor: adminId })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(microFirst.status).toBe(200);
+    const microSecond = await request(app)
+      .get('/api/admin/audit')
+      .query({
+        action: 'vehicle_updated',
+        entity: 'vehicle',
+        actor: adminId,
+        cursor: microFirst.body.nextCursor,
+      })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(microSecond.status).toBe(200);
+    const microIds = [...microFirst.body.events, ...microSecond.body.events]
+      .map((event) => event.requestId as string)
+      .filter((id) => id.startsWith(microMarker));
+    expect(new Set(microIds).size).toBe(51);
     const byEntity = await request(app)
       .get('/api/admin/audit')
       .query({ entity: adminId, action: 'vehicle_updated' })

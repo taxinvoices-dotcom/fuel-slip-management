@@ -1,3 +1,44 @@
 .my-slips-page {
   max-width: 40rem;
 }
+
+.my-slips-page__list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.my-slips-page__card {
+  display: grid;
+  gap: var(--space-2);
+  min-height: var(--touch-target);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+  color: inherit;
+  text-decoration: none;
+}
+
+.my-slips-page__card p,
+.my-slips-page__queued h2 {
+  margin: 0;
+}
+
+.my-slips-page__amount {
+  font-weight: 700;
+}
+
+.my-slips-page__submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-2);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  text-decoration: none;
+}

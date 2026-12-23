@@ -30,6 +30,11 @@ const SubmitPage = lazyNamed(() =>
 const MySlipsPage = lazyNamed(() =>
   import('../pages/MySlipsPage/MySlipsPage.tsx').then((module) => module.MySlipsPage),
 );
+const MySlipDetailPage = lazyNamed(() =>
+  import('../pages/MySlipDetailPage/MySlipDetailPage.tsx').then(
+    (module) => module.MySlipDetailPage,
+  ),
+);
 const FinancePage = lazyNamed(() =>
   import('../pages/FinancePage/FinancePage.tsx').then((module) => module.FinancePage),
 );
@@ -92,6 +97,7 @@ export const routes = [
       { path: '/mfa/challenge', element: guarded(MfaChallengePage, ['finance', 'admin']) },
       { path: '/submit', element: guarded(SubmitPage, ['driver']) },
       { path: '/my-slips', element: guarded(MySlipsPage, ['driver']) },
+      { path: '/my-slips/:id', element: guarded(MySlipDetailPage, ['driver']) },
       { path: '/finance', element: guarded(FinancePage, ['finance', 'admin']) },
       { path: '/finance/slips', element: guarded(FinanceSlipsPage, ['finance', 'admin']) },
       { path: '/finance/credit', element: guarded(FinanceCreditPage, ['finance']) },
