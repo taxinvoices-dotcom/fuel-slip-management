@@ -1,0 +1,34 @@
+.segment-choice {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.segment-choice__label {
+  margin: 0;
+  font-weight: 600;
+}
+
+.segment-choice__group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.segment-choice__option {
+  min-height: var(--touch-target-lg);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-body);
+  cursor: pointer;
+}
+
+/* WHY: weight and an underline mark the selected fuel. Colour alone fails when the screen is washed out by sun. */
+.segment-choice__option--selected {
+  border-color: var(--color-primary);
+  font-weight: 700;
+  text-decoration: underline;
+}

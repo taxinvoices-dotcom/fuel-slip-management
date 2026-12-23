@@ -1,0 +1,15 @@
+.alert {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-2);
+  border: 2px solid var(--color-border);
+}
+
+.alert--error {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.alert--info {
+  border-color: var(--color-primary);
+}

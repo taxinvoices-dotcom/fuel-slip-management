@@ -1,0 +1,19 @@
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  font-weight: 600;
+}
+
+.status-chip--verified {
+  border-color: var(--color-primary);
+}
+
+.status-chip--queried,
+.status-chip--voided {
+  border-color: var(--color-danger);
+}

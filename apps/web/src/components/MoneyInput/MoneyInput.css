@@ -1,0 +1,4 @@
+/* WHY: the amount is the field a driver checks before sending. Tabular figures keep the cents lined up. */
+.money-input {
+  font-variant-numeric: tabular-nums;
+}

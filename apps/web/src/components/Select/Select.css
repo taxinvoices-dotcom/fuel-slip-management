@@ -1,0 +1,20 @@
+.select {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.select__label {
+  font-weight: 600;
+}
+
+/* WHY: 16px is the size at which iOS leaves the page unzoomed when the field is focused. */
+.select__control {
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 16px;
+}
