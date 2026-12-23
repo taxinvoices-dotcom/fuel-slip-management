@@ -1,0 +1,33 @@
+# WHY: two API containers sit behind one address. round_robin sends each request to the
+# next container. keepalive keeps a pool of connections to each container so a burst of
+# slip uploads does not pay a new TCP handshake per photo.
+(api_proxy) {
+	lb_policy round_robin
+	transport http {
+		dial_timeout 10s
+		response_header_timeout 60s
+		keepalive 30s
+		keepalive_idle_conns 64
+	}
+}
+
+:80 {
+	# WHY: the laptop reaches this proxy through the Docker gateway, so every request
+	# otherwise shares 172.19.0.1. The login ceiling is 20 per address per process.
+	# Copying the test header keeps that address as the only hop. Trusting the gateway
+	# and appending it would leave Express, which trusts one hop, still reading
+	# 172.19.0.1. A request with no header keeps the gateway address. An empty header
+	# would hide that address from the API.
+	@forwarded header X-Forwarded-For *
+	handle @forwarded {
+		reverse_proxy api-a:3000 api-b:3000 {
+			import api_proxy
+			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+		}
+	}
+	handle {
+		reverse_proxy api-a:3000 api-b:3000 {
+			import api_proxy
+		}
+	}
+}

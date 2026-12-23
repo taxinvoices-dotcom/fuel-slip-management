@@ -194,6 +194,12 @@ describe('authenticator enrolment', () => {
       [],
     );
     expect(row.rows[0]?.totp_enabled).toBe(false);
+    const failed = await pool.query(
+      `SELECT action FROM audit_log
+       WHERE action = 'mfa_failed'
+         AND entity_id = (SELECT id::text FROM users WHERE email = 'finance.wrong@example.com')`,
+    );
+    expect(failed.rowCount).toBe(1);
   });
 
   it('rate-limits the challenge and counts five failures toward the lock', async () => {

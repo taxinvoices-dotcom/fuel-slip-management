@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Logger } from 'pino';
@@ -7,11 +8,17 @@ import pino from 'pino';
 import { createApp } from './app.ts';
 import { loadEnvOrExit } from './config/env.ts';
 import { configuredOrigin } from './middleware/hardening.ts';
+import { HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS } from './http-timeouts.ts';
 import { createPool } from './db/pool.ts';
+import { startEventLoopDelayMonitor } from './middleware/overload.ts';
 import { mountRoutes } from './mount-routes.ts';
 import { createSession } from './modules/auth/session.ts';
+import { createPhotoStorage } from './modules/storage/s3.ts';
+import { captureSentry, initSentry } from './sentry.ts';
 
-const envPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env');
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const envPath = resolve(repoRoot, '.env');
+const webDist = resolve(repoRoot, 'apps/web/dist');
 
 // WHY: one .env at the repository root feeds both Docker Compose and this process.
 // Loading it from the file location, not the shell's current directory, keeps `npm run dev`
@@ -24,32 +31,14 @@ if (process.env.FSMS_SKIP_DOTENV !== '1') {
 const config = loadEnvOrExit();
 const logger = pino({ level: config.nodeEnv === 'production' ? 'info' : 'debug' });
 
-async function captureException(error: unknown): Promise<void> {
-  if (!config.sentryDsn) {
-    return;
-  }
-  const sentry = await import('@sentry/node');
-  sentry.captureException(error);
-}
-
 function start(): void {
-  if (config.sentryDsn) {
-    void import('@sentry/node').then((sentry) => {
-      sentry.init({
-        dsn: config.sentryDsn,
-        sendDefaultPii: false,
-        beforeSend(event) {
-          if (event.request) {
-            delete event.request.data;
-            delete event.request.cookies;
-          }
-          return event;
-        },
-      });
-    });
-  }
+  void initSentry(config.sentryDsn);
 
-  const pool = createPool(config.databaseUrl);
+  const pool = createPool(config.databaseUrl, config.dbPoolMax, {
+    statementTimeoutMs: config.dbStatementTimeoutMs,
+    connectionTimeoutMs: config.dbConnectionTimeoutMs,
+  });
+  const eventLoop = startEventLoopDelayMonitor();
   const sessions = createSession(pool, {
     sessionSecret: config.sessionSecret,
     cookieName: config.session.cookieName,
@@ -74,20 +63,32 @@ function start(): void {
       photoStorageOrigin: configuredOrigin(config.s3.endpoint),
     },
     captureException: (error) => {
-      void captureException(error);
+      captureSentry(error);
     },
     session: sessions.handle,
     mount: (expressApp) => {
       mountRoutes(expressApp, {
         db: pool,
         totpKey: Buffer.from(config.totpEncryptionKey, 'base64'),
+        storage: createPhotoStorage(config.s3),
+        weekStartsOn: config.weekStartsOn,
       });
     },
+    eventLoopDelayMs: eventLoop.meanMs,
+    // WHY: production serves the built web app from this process so the browser has one origin.
+    // Development uses Vite, and a missing dist must not turn an API 404 into HTML.
+    webRoot: config.nodeEnv === 'production' && existsSync(webDist) ? webDist : undefined,
+    nodeEnv: config.nodeEnv,
+    metricsToken: config.metricsToken,
   });
 
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port }, 'listening');
   });
+  // WHY: they must be longer than the load balancer's 60 second idle timeout, otherwise
+  // users see random 502 errors. headersTimeout stays above keepAliveTimeout.
+  server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
 
   let shuttingDown = false;
   const shutdown = (signal: string): void => {
@@ -103,6 +104,7 @@ function start(): void {
       exit: (code) => process.exit(code),
       beforeEnd: () => {
         sessions.close();
+        eventLoop.stop();
       },
     });
   };

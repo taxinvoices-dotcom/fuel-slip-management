@@ -168,9 +168,24 @@ function regenerateSession(req: Request): Promise<void> {
   });
 }
 
+function saveSession(req: Request): Promise<void> {
+  return new Promise((resolve, reject) => {
+    req.session.save((error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
 /**
  * WHY: regenerate issues a new session id before the user id is stored. An id copied from
- * the browser before sign-in cannot be reused as the signed-in session.
+ * the browser before sign-in cannot be reused as the signed-in session. The row is saved
+ * before this returns, because the login response carries the cookie and the next request
+ * may land on the other API. That process reads the table, and a cookie sent before the
+ * insert finishes is a 401 on a session that is about to exist.
  */
 export async function establishLoginSession(
   req: Request,
@@ -181,6 +196,7 @@ export async function establishLoginSession(
   req.session.user = account;
   req.session.createdAt = now;
   req.session.lastSeen = now;
+  await saveSession(req);
 }
 
 /**

@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import compression from 'compression';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { pinoHttp } from 'pino-http';
@@ -16,11 +17,25 @@ import {
   uploadRateLimit,
   type SecurityOptions,
 } from './middleware/hardening.ts';
+import {
+  metricsAllowed,
+  metricsRegistry,
+  observeHttp,
+  renderMetrics,
+  routePattern,
+} from './metrics.ts';
+import { poolCheckoutTimedOut } from './db/pool-timeout.ts';
+import { UPLOAD_RETRY_AFTER_SECONDS, uploadOverloadGuard } from './middleware/overload.ts';
+import { tagSentryRequest } from './sentry.ts';
+import { mountWeb } from './web-static.ts';
 
 const READY_TIMEOUT_MS = 1000;
 
 export type Queryable = {
   query: (text: string) => Promise<unknown>;
+  totalCount?: number;
+  idleCount?: number;
+  waitingCount?: number;
 };
 
 export type AppDeps = {
@@ -30,6 +45,10 @@ export type AppDeps = {
   captureException?: (error: unknown) => void;
   session?: RequestHandler;
   mount?: (app: Express) => void;
+  eventLoopDelayMs?: () => number;
+  webRoot?: string;
+  nodeEnv?: 'development' | 'test' | 'production';
+  metricsToken?: string;
 };
 
 type RequestWithId = express.Request & { id?: string };
@@ -64,6 +83,36 @@ function requestIdMiddleware(): RequestHandler {
     (req as RequestWithId).id = id;
     res.locals.requestId = id;
     res.setHeader('X-Request-Id', id);
+    tagSentryRequest(id);
+    next();
+  };
+}
+
+/**
+ * WHY: Server-Timing is set when the handler calls end, which is the total time before
+ * the bytes leave. Production omits it so a public response does not advertise how long
+ * the database took. The histogram still records that duration for the scrape.
+ */
+function observeRequest(nodeEnv: 'development' | 'test' | 'production'): RequestHandler {
+  return (req, res, next) => {
+    const started = performance.now();
+    if (nodeEnv !== 'production') {
+      const end = res.end.bind(res);
+      res.end = ((...args: Parameters<express.Response['end']>) => {
+        if (!res.headersSent) {
+          res.setHeader('Server-Timing', `total;dur=${(performance.now() - started).toFixed(1)}`);
+        }
+        return end(...args);
+      }) as express.Response['end'];
+    }
+    res.on('finish', () => {
+      observeHttp({
+        method: req.method,
+        route: routePattern(req),
+        status: res.statusCode,
+        seconds: (performance.now() - started) / 1000,
+      });
+    });
     next();
   };
 }
@@ -75,6 +124,14 @@ function currentRequestId(res: express.Response): string {
 
 function isJsonSyntaxError(error: unknown): error is SyntaxError {
   return error instanceof SyntaxError && 'body' in error;
+}
+
+function retryAfterSeconds(error: AppError): number | undefined {
+  if (!('retryAfterSeconds' in error)) {
+    return undefined;
+  }
+  const value = error.retryAfterSeconds;
+  return typeof value === 'number' ? value : undefined;
 }
 
 function isTooLarge(error: unknown): boolean {
@@ -92,6 +149,7 @@ function isTooLarge(error: unknown): boolean {
  */
 export function createApp(deps: AppDeps): Express {
   const app = express();
+  const nodeEnv = deps.nodeEnv ?? 'test';
 
   // WHY: one hop of proxy is the load balancer. Trusting it makes the client IP and the
   // secure cookie flag use the forwarded connection instead of the balancer's own address.
@@ -110,7 +168,22 @@ export function createApp(deps: AppDeps): Express {
 
   // WHY: compression sits after the security headers and before the handler so the bytes on
   // the wire are smaller for a phone on 4G, while the headers are already attached.
-  app.use(compression());
+  // A precompressed asset already sets Content-Encoding. Running gzip over those bytes
+  // would corrupt the file. JSON responses do not set that header, so they are still compressed.
+  app.use(
+    compression({
+      filter(req, res) {
+        if (res.getHeader('Content-Encoding')) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    }),
+  );
+
+  // WHY: this wrap sits after compression so it is the end the handler calls. The duration
+  // header is written before compression flushes the body. Production omits the header.
+  app.use(observeRequest(nodeEnv));
 
   // WHY: the logger sits before the JSON parser so an oversized or invalid body is still
   // logged. Authorization, the cookie, and any field named password are redacted so a
@@ -156,6 +229,13 @@ export function createApp(deps: AppDeps): Express {
 
   // WHY: the address limits run before the body is read. A flood of writes is refused here,
   // and /healthz is outside /api so a load balancer is not counted.
+  // API responses are no-store so a shared cache or the service worker cannot keep a slip,
+  // a total, or a signed-in profile. Photo URLs are signed links to storage and are not
+  // part of this response.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use('/api', apiRateLimit());
   app.use('/api/auth', authRateLimit());
   app.use(csrfOriginCheck(appOrigin));
@@ -164,6 +244,30 @@ export function createApp(deps: AppDeps): Express {
   // WHY: 100kb is enough for a JSON login or a correction and far too small for a photo.
   // Photos arrive later as multipart with their own limit. A huge JSON body must not tie up the process.
   app.use(express.json({ limit: '100kb' }));
+
+  route(app, 'get', '/metrics', 'public', (req, res, next) => {
+    // WHY: /metrics is not a public page. A private address may scrape it, and anyone
+    // else must present the bearer token from config. A wrong or missing token gets the
+    // same 401 as a signed-out call so the response does not reveal which check failed.
+    if (
+      !metricsAllowed({
+        socketAddress: req.socket.remoteAddress,
+        clientAddress: req.ip,
+        authorization: req.get('authorization'),
+        token: deps.metricsToken,
+      })
+    ) {
+      res.status(401).json(errorBody('UNAUTHENTICATED', 'Sign in again.', currentRequestId(res)));
+      return;
+    }
+    renderMetrics(deps.db)
+      .then((body) => {
+        res.setHeader('Content-Type', metricsRegistry.contentType);
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).send(body);
+      })
+      .catch(next);
+  });
 
   route(app, 'get', '/healthz', 'public', (_req, res) => {
     res.status(200).json({ status: 'ok' });
@@ -193,7 +297,19 @@ export function createApp(deps: AppDeps): Express {
   // and before the routes. POST /api/slips is counted even though that handler comes later.
   app.use(uploadRateLimit());
 
+  // WHY: the overload check sits with the upload limit. It refuses only POST /api/slips
+  // when the last second of event-loop delay is over 200 ms, so finance reads still run.
+  if (deps.eventLoopDelayMs) {
+    app.use(uploadOverloadGuard(deps.eventLoopDelayMs));
+  }
+
   deps.mount?.(app);
+
+  // WHY: the built web app is mounted after the API so /api keeps its handlers. A missing
+  // page then falls back to index.html. Development leaves webRoot unset and keeps the JSON 404.
+  if (deps.webRoot) {
+    mountWeb(app, deps.webRoot);
+  }
 
   app.use((_req, res) => {
     res.status(404).json(errorBody('NOT_FOUND', 'Not found', currentRequestId(res)));
@@ -213,13 +329,40 @@ export function createApp(deps: AppDeps): Express {
     }
 
     if (error instanceof AppError) {
+      // WHY: a full photo queue answers 503. Retry-After tells the phone to wait five
+      // seconds. Without the header it would resend at once and the queue would stay full.
+      const retryAfter = retryAfterSeconds(error);
+      if (retryAfter !== undefined) {
+        res.setHeader('Retry-After', String(retryAfter));
+      }
       res.status(error.httpStatus).json(errorBody(error.code, error.message, requestId));
       return;
     }
 
-    // WHY: the client receives a fixed sentence. The real error, which may contain SQL,
-    // goes to the logger and to Sentry only.
-    deps.logger.error({ requestId }, 'unhandled error');
+    if (poolCheckoutTimedOut(error)) {
+      // WHY: every connection is held by a request that is still inside its statement
+      // budget. The database is up. 503 and Retry-After let the phone send the same
+      // idempotency key again. A 500 would look like the slip was lost.
+      deps.logger.warn({ requestId, errorClass: 'pool_timeout' }, 'database pool busy');
+      res.setHeader('Retry-After', String(UPLOAD_RETRY_AFTER_SECONDS));
+      res
+        .status(503)
+        .json(
+          errorBody(
+            'OVERLOADED',
+            'The server is busy. Send the slip again in a few seconds.',
+            requestId,
+          ),
+        );
+      return;
+    }
+
+    // WHY: the client receives a fixed sentence. The name and the driver code go to the
+    // logger. The message can contain SQL, so it stays out of the log line.
+    const errorName = error instanceof Error ? error.name : 'Error';
+    const errorCode =
+      typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+    deps.logger.error({ requestId, errorName, errorCode }, 'unhandled error');
     deps.captureException?.(error);
     res.status(500).json(errorBody('INTERNAL', 'Something went wrong', requestId));
   };

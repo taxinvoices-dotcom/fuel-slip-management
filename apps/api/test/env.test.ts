@@ -24,6 +24,8 @@ const validEnv = {
 describe('parseEnv', () => {
   it('returns a frozen config and applies the week and retention defaults', () => {
     const config = parseEnv(validEnv);
+    assert.equal(config.dbPoolMax, 10);
+    assert.equal(config.metricsToken, undefined);
     assert.equal(config.weekStartsOn, 1);
     assert.equal(config.retentionYears, 5);
     assert.equal(config.timeZone, 'Africa/Johannesburg');
@@ -62,6 +64,53 @@ describe('parseEnv', () => {
         assert.ok(error instanceof EnvError);
         assert.ok(error.names.includes('TOTP_ENCRYPTION_KEY'));
         assert.equal(error.message.includes(key), false);
+        return true;
+      },
+    );
+  });
+
+  it('honours the database pool and its timeouts', () => {
+    const config = parseEnv({
+      ...validEnv,
+      DB_POOL_MAX: '4',
+      DB_STATEMENT_TIMEOUT_MS: '30000',
+      DB_CONNECTION_TIMEOUT_MS: '15000',
+    });
+    assert.equal(config.dbPoolMax, 4);
+    assert.equal(config.dbStatementTimeoutMs, 30_000);
+    assert.equal(config.dbConnectionTimeoutMs, 15_000);
+    assert.equal(parseEnv(validEnv).dbStatementTimeoutMs, 5_000);
+    assert.equal(parseEnv(validEnv).dbConnectionTimeoutMs, 2_000);
+    const rejected = '0';
+    assert.throws(
+      () => parseEnv({ ...validEnv, DB_POOL_MAX: rejected }),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('DB_POOL_MAX'));
+        assert.equal(error.message.includes(rejected), false);
+        return true;
+      },
+    );
+    const rejectedTimeout = '50';
+    assert.throws(
+      () => parseEnv({ ...validEnv, DB_CONNECTION_TIMEOUT_MS: rejectedTimeout }),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('DB_CONNECTION_TIMEOUT_MS'));
+        assert.equal(error.message.includes(rejectedTimeout), false);
+        return true;
+      },
+    );
+  });
+
+  it('names a short metrics token and does not include the value', () => {
+    const token = 'too-short-token';
+    assert.throws(
+      () => parseEnv({ ...validEnv, METRICS_TOKEN: token }),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('METRICS_TOKEN'));
+        assert.equal(error.message.includes(token), false);
         return true;
       },
     );

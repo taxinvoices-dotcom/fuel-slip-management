@@ -15,6 +15,7 @@
   "//dev": "WHY: one command starts the API and the web app together. The browser stays on the web origin and /api is proxied, so the session cookie is not split across two ports.",
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @fsms/api\" \"npm run dev -w @fsms/web\"",
+    "worker": "npm run worker -w @fsms/api",
     "build": "npm run build --workspaces --if-present",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.scripts.json && npm run typecheck --workspaces --if-present",
@@ -22,6 +23,8 @@
     "db:migrate": "tsx scripts/db-migrate.ts",
     "db:seed": "tsx scripts/seed-dev.ts",
     "db:seed:perf": "tsx scripts/seed-perf.ts",
+    "db:explain": "tsx scripts/explain-hot-queries.ts",
+    "test:scale": "docker compose -f docker-compose.scale.yml up -d && docker compose -f docker-compose.scale.yml up -d --wait api-a api-b proxy && npm exec -w @fsms/api -- vitest run --config vitest.scale.config.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky"

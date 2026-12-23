@@ -21,10 +21,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.{js,mjs,cjs}', '*.{mjs,cjs}'],
+    files: ['scripts/**/*.{js,mjs,cjs}', 'apps/**/*.{mjs,cjs}', '*.{mjs,cjs}'],
     languageOptions: {
       // WHY: these files run in Node, before any browser exists. The recommended rules assume a page,
       // so process and console look undefined and the commit hook rejects a valid script.
+      // apps/**/*.mjs is included because the log summariser and the size-limit config are Node scripts too.
       globals: {
         console: 'readonly',
         process: 'readonly',

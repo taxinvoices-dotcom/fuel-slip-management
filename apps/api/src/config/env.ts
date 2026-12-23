@@ -16,6 +16,9 @@ const envSchema = z.object({
     .refine((value) => value.startsWith('postgres://') || value.startsWith('postgresql://'), {
       message: 'must be a postgres URL',
     }),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(5_000),
+  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(2_000),
   SESSION_SECRET: z.string().min(32),
   TOTP_ENCRYPTION_KEY: z.string().refine((value) => Buffer.from(value, 'base64').length === 32, {
     message: 'must be 32 bytes of base64',
@@ -34,6 +37,7 @@ const envSchema = z.object({
   SMTP_FROM: z.string().min(1),
   RESEND_API_KEY: z.preprocess(emptyAsUndefined, z.string().optional()),
   SENTRY_DSN: z.preprocess(emptyAsUndefined, z.string().url().optional()),
+  METRICS_TOKEN: z.preprocess(emptyAsUndefined, z.string().min(16).optional()),
   WEEK_STARTS_ON: z.coerce.number().int().min(0).max(6).default(1),
   RETENTION_YEARS: z.coerce.number().int().min(1).max(100).default(5),
   TZ: z.string().min(1).default('Africa/Johannesburg'),
@@ -63,6 +67,9 @@ export type AppConfig = Readonly<{
   nodeEnv: 'development' | 'test' | 'production';
   port: number;
   databaseUrl: string;
+  dbPoolMax: number;
+  dbStatementTimeoutMs: number;
+  dbConnectionTimeoutMs: number;
   sessionSecret: string;
   totpEncryptionKey: string;
   appOrigin: string;
@@ -83,6 +90,7 @@ export type AppConfig = Readonly<{
     resendApiKey?: string;
   }>;
   sentryDsn?: string;
+  metricsToken?: string;
   weekStartsOn: number;
   retentionYears: number;
   timeZone: string;
@@ -129,6 +137,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
     nodeEnv: value.NODE_ENV,
     port: value.PORT,
     databaseUrl: value.DATABASE_URL,
+    dbPoolMax: value.DB_POOL_MAX,
+    dbStatementTimeoutMs: value.DB_STATEMENT_TIMEOUT_MS,
+    dbConnectionTimeoutMs: value.DB_CONNECTION_TIMEOUT_MS,
     sessionSecret: value.SESSION_SECRET,
     totpEncryptionKey: value.TOTP_ENCRYPTION_KEY,
     appOrigin: value.APP_ORIGIN,
@@ -149,6 +160,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
       resendApiKey: value.RESEND_API_KEY,
     }),
     sentryDsn: value.SENTRY_DSN,
+    metricsToken: value.METRICS_TOKEN,
     weekStartsOn: value.WEEK_STARTS_ON,
     retentionYears: value.RETENTION_YEARS,
     timeZone: value.TZ,

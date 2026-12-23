@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { errorBody } from '../../lib/errors.ts';
 import { route } from '../../middleware/authz.ts';
+import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { auditFromRequest, requestId } from './audit-request.ts';
 import {
   clearFailedAttempts,
@@ -182,11 +183,19 @@ async function enableTotp(
   });
 }
 
-async function rememberTotpStep(db: Pool, userId: string, timeStep: number): Promise<void> {
-  await db.query(
-    `UPDATE users SET totp_last_step = $2, failed_attempts = 0, locked_until = NULL WHERE id = $1`,
+/**
+ * WHY: two requests can both see an older step and both accept the same code. The update
+ * moves the step only forward. The loser changes no row, so it does not clear the failure
+ * count the first request already cleared, and the caller treats the code as reused.
+ */
+async function rememberTotpStep(db: Pool, userId: string, timeStep: number): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE users
+     SET totp_last_step = $2, failed_attempts = 0, locked_until = NULL
+     WHERE id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2)`,
     [userId, timeStep],
   );
+  return (result.rowCount ?? 0) === 1;
 }
 
 /**
@@ -408,7 +417,11 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
           res.status(200).json({ backupCodes: enabled ? issued.codes : [] });
           return;
         }
-        await rememberTotpStep(db, user.id, checked.timeStep);
+        const remembered = await rememberTotpStep(db, user.id, checked.timeStep);
+        if (!remembered) {
+          sendError(res, 401, 'CODE_REUSED', 'That code was already used.');
+          return;
+        }
         markSessionVerified(req);
         res.status(200).json({ backupCodes: [] });
       })
@@ -462,7 +475,11 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
               sendError(res, 401, 'INVALID_CREDENTIALS', CODE_MESSAGE);
               return;
             }
-            await rememberTotpStep(db, user.id, checked.timeStep);
+            const remembered = await rememberTotpStep(db, user.id, checked.timeStep);
+            if (!remembered) {
+              sendError(res, 401, 'CODE_REUSED', 'That code was already used.');
+              return;
+            }
             markSessionVerified(req);
             res.status(200).json({ ok: true });
             return;
@@ -519,11 +536,13 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
             [target.id],
           );
           await client.query(`DELETE FROM "session" WHERE sess->'user'->>'id' = $1`, [target.id]);
-          await client.query(
-            `INSERT INTO audit_log (actor_id, actor_role, action, entity_type, entity_id, ip, user_agent, request_id)
-             VALUES ($1, $2, 'mfa_reset', 'user', $3, $4, $5, $6)`,
-            [actor.id, actor.role, target.id, trail.ip, trail.userAgent, trail.requestId],
-          );
+          await record(client, {
+            actor: { id: actor.id, role: actor.role },
+            action: 'mfa_reset',
+            entityType: 'user',
+            entityId: target.id,
+            req: auditRequestFromTrail(trail),
+          });
         });
         res.status(204).end();
       })

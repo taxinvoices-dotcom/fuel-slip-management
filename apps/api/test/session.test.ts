@@ -78,6 +78,33 @@ describe('sessions', () => {
     await container.stop();
   });
 
+  it('lets the other process read the session as soon as login returns', async () => {
+    const otherStore = createSessionStore(pool);
+    const other = express();
+    other.use(sessionMiddleware(otherStore, settings));
+    other.use(enforceSessionLifetime(settings, () => clock.now));
+    other.get('/me', (req, res) => {
+      if (!req.session.user) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+      res.json(req.session.user);
+    });
+    try {
+      const loggedIn = await request(app).post('/login/driver');
+      const setCookie = loggedIn.headers['set-cookie'];
+      const cookie = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+      expect(cookie).toBeTruthy();
+      const me = await request(other)
+        .get('/me')
+        .set('Cookie', cookie ?? '');
+      expect(me.status).toBe(200);
+      expect(me.body).toEqual({ id: USER_ID, role: 'driver', mfaVerified: false });
+    } finally {
+      otherStore.close();
+    }
+  });
+
   it('changes the session id when a login is stored', async () => {
     const agent = request.agent(app);
     const started = await agent.post('/start');
