@@ -34,5 +34,7 @@
   --font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 
   --touch-target: 48px;
+  /* WHY: the fuel choice is the control a driver hits with a thumb at the pump. 56px is taller than the 48px floor. */
+  --touch-target-lg: 56px;
   --focus-ring: 0 0 0 3px var(--color-bg), 0 0 0 6px var(--color-focus);
 }

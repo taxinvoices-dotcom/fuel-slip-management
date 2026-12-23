@@ -40,6 +40,15 @@ const AdminVehiclesPage = lazyNamed(() =>
 const AdminAuditPage = lazyNamed(() =>
   import('../pages/AdminAuditPage/AdminAuditPage.tsx').then((module) => module.AdminAuditPage),
 );
+// WHY: the catalogue is for building screens. A production deploy must not ship a page
+// that lists every control, and the route is left out of that build.
+const DevComponentsPage = import.meta.env.DEV
+  ? lazyNamed(() =>
+      import('../pages/DevComponentsPage/DevComponentsPage.tsx').then(
+        (module) => module.DevComponentsPage,
+      ),
+    )
+  : undefined;
 
 function load(Page: ComponentType) {
   return (
@@ -68,6 +77,7 @@ export const routes = [
       { path: '/admin/users', element: load(AdminUsersPage) },
       { path: '/admin/vehicles', element: load(AdminVehiclesPage) },
       { path: '/admin/audit', element: load(AdminAuditPage) },
+      ...(DevComponentsPage ? [{ path: '/dev/components', element: load(DevComponentsPage) }] : []),
     ],
   },
 ];

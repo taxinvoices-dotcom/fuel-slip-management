@@ -11,6 +11,7 @@ const links = [
   ['/admin/users', 'Users'],
   ['/admin/vehicles', 'Vehicles'],
   ['/admin/audit', 'Audit'],
+  ...(import.meta.env.DEV ? ([['/dev/components', 'Components']] as const) : []),
 ] as const;
 
 export function AppShell() {

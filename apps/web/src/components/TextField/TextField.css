@@ -1,0 +1,43 @@
+.text-field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.text-field__label {
+  font-weight: 600;
+}
+
+.text-field__control {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+}
+
+.text-field__prefix {
+  padding-left: var(--space-3);
+  color: var(--color-muted);
+}
+
+/* WHY: 16px is the size at which iOS leaves the page unzoomed when the field is focused. */
+.text-field__input {
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.text-field__hint,
+.text-field__error {
+  margin: 0;
+}
+
+.text-field__error {
+  color: var(--color-danger);
+}

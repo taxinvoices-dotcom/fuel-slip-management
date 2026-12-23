@@ -1,0 +1,12 @@
+.error-state {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 2px solid var(--color-danger);
+  border-radius: var(--radius-2);
+}
+
+.error-state h2,
+.error-state p {
+  margin: 0;
+}

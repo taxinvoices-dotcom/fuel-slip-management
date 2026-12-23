@@ -1,0 +1,21 @@
+.dev-components {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-4);
+}
+
+.dev-components section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dev-components h1,
+.dev-components h2 {
+  margin: 0;
+}
+
+.dev-components__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
