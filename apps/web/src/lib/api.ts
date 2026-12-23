@@ -2,14 +2,43 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly requestId: string;
+  readonly retryAfterSeconds: number | undefined;
 
-  constructor(status: number, code: string, message: string, requestId: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId: string,
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+type ApiErrorListener = (error: ApiError, path: string) => void;
+
+let apiErrorListener: ApiErrorListener | undefined;
+
+/**
+ * WHY: a 401 on a signed-in screen means the session ended. One listener lets the auth
+ * provider clear the user without every page repeating that redirect.
+ */
+export function setApiErrorListener(listener: ApiErrorListener | undefined): void {
+  apiErrorListener = listener;
+}
+
+function retryAfterSeconds(response: Response): number | undefined {
+  const raw = response.headers.get('Retry-After');
+  if (raw === null || raw === '') {
+    return undefined;
+  }
+  const seconds = Number(raw);
+  return Number.isFinite(seconds) ? seconds : undefined;
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -26,7 +55,7 @@ type ErrorBody = {
  * WHY: the API error JSON is the only shape the screen should read. An HTML error page
  * from a proxy must still become an ApiError, or the caller would crash while reading the body.
  */
-export function toApiError(status: number, body: unknown): ApiError {
+export function toApiError(status: number, body: unknown, retryAfter?: number): ApiError {
   if (typeof body === 'object' && body !== null && 'error' in body) {
     const error = (body as ErrorBody).error;
     if (
@@ -35,10 +64,10 @@ export function toApiError(status: number, body: unknown): ApiError {
       typeof error.message === 'string' &&
       typeof error.requestId === 'string'
     ) {
-      return new ApiError(status, error.code, error.message, error.requestId);
+      return new ApiError(status, error.code, error.message, error.requestId, retryAfter);
     }
   }
-  return new ApiError(status, 'INTERNAL', 'Something went wrong', 'unknown');
+  return new ApiError(status, 'INTERNAL', 'Something went wrong', 'unknown', retryAfter);
 }
 
 /**
@@ -52,6 +81,15 @@ export async function apiRequest(
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
+  const method = (init.method ?? 'GET').toUpperCase();
+  // WHY: the API refuses a write that is not JSON. Logout and authenticator setup
+  // have no body, and a missing Content-Type would come back as 415.
+  if (
+    (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
+    !headers.has('Content-Type')
+  ) {
+    headers.set('Content-Type', 'application/json');
+  }
 
   const response = await fetchImpl(path, {
     ...init,
@@ -67,7 +105,9 @@ export async function apiRequest(
     } catch {
       body = undefined;
     }
-    throw toApiError(response.status, body);
+    const error = toApiError(response.status, body, retryAfterSeconds(response));
+    apiErrorListener?.(error, path);
+    throw error;
   }
 
   return response;

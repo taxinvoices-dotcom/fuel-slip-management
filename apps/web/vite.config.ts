@@ -76,7 +76,8 @@ export default defineConfig({
             normalized.includes('/node_modules/react/') ||
             normalized.includes('/node_modules/react-dom/') ||
             normalized.includes('/node_modules/react-router/') ||
-            normalized.includes('/node_modules/scheduler/')
+            normalized.includes('/node_modules/scheduler/') ||
+            normalized.includes('/node_modules/@tanstack/react-query/')
           ) {
             return 'vendor';
           }

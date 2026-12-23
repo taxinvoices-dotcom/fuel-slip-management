@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router';
+import { RequireRole } from '../auth/RequireRole.tsx';
 import { AppShell } from '../components/AppShell/AppShell.tsx';
 import { Skeleton } from '../components/Skeleton/Skeleton.tsx';
 
@@ -9,6 +10,19 @@ function lazyNamed(loadModule: () => Promise<ComponentType>) {
 
 const LoginPage = lazyNamed(() =>
   import('../pages/LoginPage/LoginPage.tsx').then((module) => module.LoginPage),
+);
+const ChangePasswordPage = lazyNamed(() =>
+  import('../pages/ChangePasswordPage/ChangePasswordPage.tsx').then(
+    (module) => module.ChangePasswordPage,
+  ),
+);
+const MfaSetupPage = lazyNamed(() =>
+  import('../pages/MfaSetupPage/MfaSetupPage.tsx').then((module) => module.MfaSetupPage),
+);
+const MfaChallengePage = lazyNamed(() =>
+  import('../pages/MfaChallengePage/MfaChallengePage.tsx').then(
+    (module) => module.MfaChallengePage,
+  ),
 );
 const SubmitPage = lazyNamed(() =>
   import('../pages/SubmitPage/SubmitPage.tsx').then((module) => module.SubmitPage),
@@ -58,6 +72,10 @@ function load(Page: ComponentType) {
   );
 }
 
+function guarded(Page: ComponentType, roles?: readonly ('driver' | 'finance' | 'admin')[]) {
+  return <RequireRole roles={roles}>{load(Page)}</RequireRole>;
+}
+
 /**
  * WHY: each page is its own chunk under 1 kB gzipped. The first download is React and the
  * router, about 100 kB gzipped, because every screen shares that runtime. Opening Sign in
@@ -69,14 +87,17 @@ export const routes = [
     children: [
       { path: '/', element: <Navigate to="/login" replace /> },
       { path: '/login', element: load(LoginPage) },
-      { path: '/submit', element: load(SubmitPage) },
-      { path: '/my-slips', element: load(MySlipsPage) },
-      { path: '/finance', element: load(FinancePage) },
-      { path: '/finance/slips', element: load(FinanceSlipsPage) },
-      { path: '/finance/credit', element: load(FinanceCreditPage) },
-      { path: '/admin/users', element: load(AdminUsersPage) },
-      { path: '/admin/vehicles', element: load(AdminVehiclesPage) },
-      { path: '/admin/audit', element: load(AdminAuditPage) },
+      { path: '/change-password', element: guarded(ChangePasswordPage) },
+      { path: '/mfa/setup', element: guarded(MfaSetupPage, ['finance', 'admin']) },
+      { path: '/mfa/challenge', element: guarded(MfaChallengePage, ['finance', 'admin']) },
+      { path: '/submit', element: guarded(SubmitPage, ['driver']) },
+      { path: '/my-slips', element: guarded(MySlipsPage, ['driver']) },
+      { path: '/finance', element: guarded(FinancePage, ['finance', 'admin']) },
+      { path: '/finance/slips', element: guarded(FinanceSlipsPage, ['finance', 'admin']) },
+      { path: '/finance/credit', element: guarded(FinanceCreditPage, ['finance']) },
+      { path: '/admin/users', element: guarded(AdminUsersPage, ['admin']) },
+      { path: '/admin/vehicles', element: guarded(AdminVehiclesPage, ['admin']) },
+      { path: '/admin/audit', element: guarded(AdminAuditPage, ['admin']) },
       ...(DevComponentsPage ? [{ path: '/dev/components', element: load(DevComponentsPage) }] : []),
     ],
   },

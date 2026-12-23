@@ -45,6 +45,7 @@ describe('client bundle', () => {
     const router = readFileSync(join(webRoot, 'src/app/router.tsx'), 'utf8');
     expect(router.includes("from '../pages/")).toBe(false);
     expect(router.includes("import('../pages/LoginPage/LoginPage.tsx')")).toBe(true);
+    expect(router.includes("import('../pages/MfaSetupPage/MfaSetupPage.tsx')")).toBe(true);
     expect(router.includes("import('../pages/AdminAuditPage/AdminAuditPage.tsx')")).toBe(true);
     const vite = readFileSync(join(webRoot, 'vite.config.ts'), 'utf8');
     expect(vite.includes("return 'vendor'")).toBe(true);

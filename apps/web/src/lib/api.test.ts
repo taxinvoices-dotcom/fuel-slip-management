@@ -47,4 +47,15 @@ describe('apiRequest', () => {
     const headers = new Headers(calls[0]?.headers);
     expect(headers.get('Accept')).toBe('application/json');
   });
+
+  it('marks a body-less POST as JSON so logout is not refused', async () => {
+    const calls: RequestInit[] = [];
+    await apiRequest('/api/auth/logout', { method: 'POST' }, async (_path, init) => {
+      calls.push(init ?? {});
+      return new Response(null, { status: 204 });
+    });
+
+    const headers = new Headers(calls[0]?.headers);
+    expect(headers.get('Content-Type')).toBe('application/json');
+  });
 });

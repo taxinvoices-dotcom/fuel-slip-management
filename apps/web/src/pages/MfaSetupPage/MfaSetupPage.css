@@ -1,0 +1,28 @@
+.mfa-setup-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.mfa-setup-page__qr {
+  width: 12rem;
+  height: 12rem;
+}
+
+.mfa-setup-page__secret {
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.mfa-setup-page__codes {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* WHY: the checkbox is the control that unlocks Continue. A 48px row keeps it
+   reachable with a thumb, the same as the other sign-in controls. */
+.mfa-setup-page__saved {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
+}
