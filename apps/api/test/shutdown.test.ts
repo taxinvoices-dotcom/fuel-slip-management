@@ -73,10 +73,12 @@ function runShutdownChild(): Promise<ChildResult> {
   return new Promise((resolve, reject) => {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
+    // WHY: a cold import of server.ts loads sharp and Argon2. Fifteen seconds killed a
+    // Windows child that later exited 0, which looked like a shutdown hang.
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error('shutdown child timed out'));
-    }, 15_000);
+    }, 60_000);
 
     child.stdout?.on('data', (chunk: Buffer) => {
       stdout.push(chunk);

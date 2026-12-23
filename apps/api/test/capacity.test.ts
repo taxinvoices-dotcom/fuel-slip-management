@@ -143,7 +143,7 @@ describe('upload overload guard', () => {
     assert.equal(runGuard('POST', '/api/auth/login', 500).nexted, true);
   });
 
-  it('returns 503 for an upload after a one-second stall while /healthz stays fast', async () => {
+  it('returns 503 for an upload after a stall while /healthz stays fast', async () => {
     const monitor = startEventLoopDelayMonitor();
     const app = createApp({
       db: { query: async () => ({}) },
@@ -160,24 +160,38 @@ describe('upload overload guard', () => {
       const calm = await postUpload(base);
       assert.notEqual(calm.status, 503);
 
-      // The first sample resets the histogram. The stall then fills the next second.
+      // The first sample resets the histogram. The stall then fills the next seconds.
       await new Promise((resolve) => setTimeout(resolve, 1100));
-      blockEventLoop(1000);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // WHY: a one-second stall can publish a mean under 200 ms while the test server is
+      // open, and a stall that yields lets the next calm second hide it. Eight continuous
+      // seconds crosses the same 200 ms limit the upload guard uses. Three tries cover a
+      // sample that lands just under the line. The mean is read before the next request,
+      // because that request lets a calm second replace the stall sample.
+      let overloadedMean = monitor.meanMs();
+      for (let attempt = 0; attempt < 3 && overloadedMean <= EVENT_LOOP_OVERLOAD_MS; attempt += 1) {
+        blockEventLoop(8000);
+        const sampleDeadline = Date.now() + 2_000;
+        while (monitor.meanMs() <= EVENT_LOOP_OVERLOAD_MS && Date.now() < sampleDeadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        overloadedMean = monitor.meanMs();
+      }
 
       const upload = await postUpload(base);
       const healthStarted = performance.now();
       const health = await fetch(`${base}/healthz`);
       const healthMs = performance.now() - healthStarted;
-      const meanMs = monitor.meanMs();
 
-      assert.ok(meanMs > EVENT_LOOP_OVERLOAD_MS, `loop mean was ${meanMs.toFixed(1)} ms`);
+      assert.ok(
+        overloadedMean > EVENT_LOOP_OVERLOAD_MS,
+        `loop mean was ${overloadedMean.toFixed(1)} ms`,
+      );
       assert.equal(upload.status, 503);
       assert.equal(upload.retryAfter, String(UPLOAD_RETRY_AFTER_SECONDS));
       assert.equal(health.status, 200);
       assert.ok(healthMs < 100, `/healthz took ${healthMs.toFixed(1)} ms`);
       console.log(
-        `overload check: upload ${upload.status} Retry-After ${upload.retryAfter}; /healthz ${health.status} in ${healthMs.toFixed(1)} ms; loop mean ${meanMs.toFixed(1)} ms`,
+        `overload check: upload ${upload.status} Retry-After ${upload.retryAfter}; /healthz ${health.status} in ${healthMs.toFixed(1)} ms; loop mean ${overloadedMean.toFixed(1)} ms`,
       );
     } finally {
       monitor.stop();

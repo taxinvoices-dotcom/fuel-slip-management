@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
-import { config as loadDotenv } from 'dotenv';
+import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import { after, before, describe, it } from 'node:test';
 import exifr from 'exifr';
-import { resolve } from 'node:path';
 import sharp from 'sharp';
+import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { AppError } from '../src/lib/errors.ts';
 import {
   PHOTO_QUEUE_WAITING_MAX,
@@ -16,15 +16,8 @@ import {
 import { photoObjectKey } from '../src/modules/storage/key.ts';
 import { createPhotoStorage, usesPathStyle } from '../src/modules/storage/s3.ts';
 
-loadDotenv({ path: resolve(import.meta.dirname, '../../../.env') });
-
-const MINIO = {
-  endpoint: process.env.S3_ENDPOINT ?? 'http://localhost:9000',
-  region: process.env.S3_REGION ?? 'af-south-1',
-  bucket: process.env.S3_BUCKET ?? 'fuel-slips',
-  accessKey: process.env.S3_ACCESS_KEY ?? 'fsms',
-  secretKey: process.env.S3_SECRET_KEY ?? 'fsms_dev_secret',
-};
+const BUCKET = 'fuel-slips';
+const MINIO_KEY = 'local:qrEicnb6csfWU2/HnWfIRCz3g0mGGXWqbrG5ONZyHig=';
 
 async function pngBytes(width: number, height: number): Promise<Buffer> {
   return sharp({
@@ -167,22 +160,51 @@ describe('photo processing', () => {
 });
 
 describe('private photo bucket', () => {
+  let minio: StartedTestContainer | undefined;
+  let endpoint = '';
+
+  // WHY: CI has Postgres and Docker, and it does not start Compose MinIO. A container
+  // owned by this test is the same private-bucket check on a laptop and in the workflow.
+  // Skipping when localhost:9000 is down would let a public object through unnoticed.
+  before(async () => {
+    minio = await new GenericContainer('pgsty/silo:latest')
+      .withExposedPorts(9000)
+      .withEnvironment({
+        MINIO_ROOT_USER: 'fsms',
+        MINIO_ROOT_PASSWORD: 'fsms_dev_secret',
+        MINIO_KMS_SECRET_KEY: MINIO_KEY,
+      })
+      .withCommand(['server', '/data'])
+      .withWaitStrategy(Wait.forHttp('/minio/health/live', 9000).forStatusCode(200))
+      .withStartupTimeout(120_000)
+      .start();
+    endpoint = `http://${minio.getHost()}:${minio.getMappedPort(9000)}`;
+    const s3 = new S3Client({
+      region: 'af-south-1',
+      endpoint,
+      forcePathStyle: true,
+      credentials: { accessKeyId: 'fsms', secretAccessKey: 'fsms_dev_secret' },
+    });
+    await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
+  });
+
+  after(async () => {
+    await minio?.stop();
+  });
+
   it('uses path style for MinIO and virtual hosts for AWS', () => {
     assert.equal(usesPathStyle('http://localhost:9000'), true);
     assert.equal(usesPathStyle('https://s3.af-south-1.amazonaws.com'), false);
   });
 
   it('stores a private object and expires a one-second signed URL', async () => {
-    let reachable = false;
-    try {
-      const health = await fetch('http://localhost:9000/minio/health/live');
-      reachable = health.ok;
-    } catch {
-      reachable = false;
-    }
-    assert.equal(reachable, true);
-
-    const storage = createPhotoStorage(MINIO);
+    const storage = createPhotoStorage({
+      endpoint,
+      region: 'af-south-1',
+      bucket: BUCKET,
+      accessKey: 'fsms',
+      secretKey: 'fsms_dev_secret',
+    });
     const key = photoObjectKey(
       new Date('2026-06-15T12:00:00Z'),
       '22222222-2222-4222-8222-222222222222',
@@ -190,18 +212,24 @@ describe('private photo bucket', () => {
     const photo = await processPhoto(await pngBytes(8, 8));
     await storage.putPhoto(key, photo.buffer, 'image/jpeg');
 
-    const signed = await storage.getSignedPhotoUrl(key, 1);
-    assert.match(signed, /X-Amz-Signature=/);
-    assert.match(signed, /X-Amz-Expires=1/);
-    const open = await fetch(`${MINIO.endpoint}/${MINIO.bucket}/${key}`);
+    const open = await fetch(`${endpoint}/${BUCKET}/${key}`);
     assert.notEqual(open.status, 200);
-    const fresh = await fetch(signed);
+
+    // WHY: a one-second signature can expire while this process is busy, and MinIO then
+    // answers 403 for a URL that was valid when it was issued. The fresh read uses the
+    // normal lifetime. A second URL that lasts one second still has to stop working.
+    const freshUrl = await storage.getSignedPhotoUrl(key, 60);
+    assert.match(freshUrl, /X-Amz-Signature=/);
+    const fresh = await fetch(freshUrl);
     assert.equal(fresh.status, 200);
 
+    const shortLived = await storage.getSignedPhotoUrl(key, 1);
+    assert.match(shortLived, /X-Amz-Signature=/);
+    assert.match(shortLived, /X-Amz-Expires=1/);
     await new Promise((resolve) => {
       setTimeout(resolve, 2500);
     });
-    const expired = await fetch(signed);
+    const expired = await fetch(shortLived);
     assert.notEqual(expired.status, 200);
 
     await storage.deletePhoto(key);
