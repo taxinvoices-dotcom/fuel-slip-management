@@ -3,18 +3,24 @@ import { Router as createRouter } from 'express';
 import multer from 'multer';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import { withTransaction } from '../../db/tx.ts';
 import { AppError, errorBody } from '../../lib/errors.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from '../auth/audit-request.ts';
+import { auditRequestFromTrail, record } from '../audit/record.ts';
 import type { PhotoStorage } from '../storage/s3.ts';
 import {
+  findOwnedPhotoKey,
   findSlipForRead,
   listOwnSlips,
+  toDriverSlip,
   toPublicSlip,
   type SlipCursor,
   type StoredSlip,
 } from './queries.ts';
 import { submitSlip } from './submit.ts';
+
+const PHOTO_URL_SECONDS = 60;
 
 const PHOTO_LIMIT_BYTES = 3 * 1024 * 1024;
 
@@ -186,6 +192,45 @@ export function createSlipRouter(deps: {
       .catch(next);
   });
 
+  /**
+   * WHY: the owner gets the same 60 second signed link and the same photo_viewed audit
+   * row as finance. The audit is written before the URL is signed, so a view is recorded
+   * even if signing then fails. Another driver's id is 404, the same as a missing slip.
+   */
+  route(router, 'get', '/:id/photo-url', { roles: ['driver'] }, db, (req, res, next) => {
+    const driver = accountFrom(res);
+    const rawId = req.params.id;
+    const parsed = z
+      .string()
+      .uuid()
+      .safeParse(typeof rawId === 'string' ? rawId : undefined);
+    if (!parsed.success) {
+      notFound(res);
+      return;
+    }
+    const trail = auditFromRequest(req, res);
+    findOwnedPhotoKey(db, parsed.data, driver.id)
+      .then(async (photoKey) => {
+        if (photoKey === undefined) {
+          notFound(res);
+          return;
+        }
+        await withTransaction(db, (client) =>
+          record(client, {
+            actor: { id: driver.id, role: driver.role },
+            action: 'photo_viewed',
+            entityType: 'fuel_slip',
+            entityId: parsed.data,
+            after: { id: parsed.data },
+            req: auditRequestFromTrail(trail),
+          }),
+        );
+        const url = await storage.getSignedPhotoUrl(photoKey, PHOTO_URL_SECONDS);
+        res.status(200).json({ url, expiresInSeconds: PHOTO_URL_SECONDS });
+      })
+      .catch(next);
+  });
+
   route(router, 'get', '/:id', 'authenticated', db, (req, res, next) => {
     const account = accountFrom(res);
     const rawId = req.params.id;
@@ -208,7 +253,7 @@ export function createSlipRouter(deps: {
           notFound(res);
           return;
         }
-        res.status(200).json(toPublicSlip(slip));
+        res.status(200).json(toDriverSlip(slip));
       })
       .catch(next);
   });

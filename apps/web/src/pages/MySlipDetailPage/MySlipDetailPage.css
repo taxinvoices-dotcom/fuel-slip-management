@@ -1,0 +1,17 @@
+.my-slip-detail {
+  max-width: 40rem;
+}
+
+.my-slip-detail__amount {
+  margin: 0;
+  font-weight: 700;
+}
+
+.my-slip-detail__photo {
+  width: 100%;
+  max-height: 28rem;
+  object-fit: contain;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+}

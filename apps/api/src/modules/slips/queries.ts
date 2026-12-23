@@ -56,6 +56,7 @@ type ListRow = {
   uploaded_at: Date | string;
   uploaded_at_text: string;
   business_date: string;
+  vehicle_registration: string | null;
 };
 
 type DetailRow = {
@@ -66,6 +67,16 @@ type DetailRow = {
   status: string;
   uploaded_at: Date | string;
   business_date: string;
+  vehicle_registration: string | null;
+  notes: string | null;
+};
+
+export type OwnSlip = PublicSlip & {
+  vehicleRegistration: string | null;
+};
+
+export type DriverSlipDetail = OwnSlip & {
+  notes: string | null;
 };
 
 export type SlipPage = {
@@ -302,21 +313,23 @@ export async function insertSlipBundle(client: PoolClient, slip: NewSlip): Promi
  * WHY: the phone list and the explain script page the same way. Twenty-one rows is one
  * page plus the lookahead, and the driver id is a bound parameter in both.
  */
-export const ownSlipListSql = `SELECT id,
-            amount::text AS amount,
-            fuel_type,
-            status::text AS status,
-            uploaded_at,
-            uploaded_at::text AS uploaded_at_text,
-            business_date::text AS business_date
-     FROM fuel_slips
-     WHERE driver_id = $1
+export const ownSlipListSql = `SELECT s.id,
+            s.amount::text AS amount,
+            s.fuel_type,
+            s.status::text AS status,
+            s.uploaded_at,
+            s.uploaded_at::text AS uploaded_at_text,
+            s.business_date::text AS business_date,
+            v.registration AS vehicle_registration
+     FROM fuel_slips AS s
+     LEFT JOIN vehicles AS v ON v.id = s.vehicle_id
+     WHERE s.driver_id = $1
        AND (
          $2::timestamptz IS NULL
-         OR uploaded_at < $2::timestamptz
-         OR (uploaded_at = $2::timestamptz AND id < $3::uuid)
+         OR s.uploaded_at < $2::timestamptz
+         OR (s.uploaded_at = $2::timestamptz AND s.id < $3::uuid)
        )
-     ORDER BY uploaded_at DESC, id DESC
+     ORDER BY s.uploaded_at DESC, s.id DESC
      LIMIT $4`;
 
 export const OWN_SLIP_PAGE_SIZE = PAGE_SIZE;
@@ -325,7 +338,7 @@ export async function listOwnSlips(
   db: Pool,
   driverId: string,
   cursor: SlipCursor | null,
-): Promise<{ slips: PublicSlip[]; last: { at: string; id: string } | null; hasMore: boolean }> {
+): Promise<{ slips: OwnSlip[]; last: { at: string; id: string } | null; hasMore: boolean }> {
   const result = await db.query<ListRow>(ownSlipListSql, [
     driverId,
     cursor?.at ?? null,
@@ -334,8 +347,8 @@ export async function listOwnSlips(
   ]);
   const hasMore = result.rows.length > PAGE_SIZE;
   const page = hasMore ? result.rows.slice(0, PAGE_SIZE) : result.rows;
-  const slips = page.map((row) =>
-    toPublicSlip({
+  const slips = page.map((row) => ({
+    ...toPublicSlip({
       id: row.id,
       amount: row.amount,
       fuelType: asFuel(row.fuel_type),
@@ -343,7 +356,8 @@ export async function listOwnSlips(
       uploadedAt: asInstant(row.uploaded_at),
       businessDate: row.business_date,
     }),
-  );
+    vehicleRegistration: row.vehicle_registration,
+  }));
   const tail = page.at(-1);
   return {
     slips,
@@ -355,6 +369,10 @@ export async function listOwnSlips(
 /**
  * WHY: the read does not select the object key. Ownership is decided from driver_id, and
  * that column is not part of the JSON the handler returns.
+ */
+/**
+ * WHY: the driver list shows the plate, and the detail shows the finance note. The object
+ * key stays out of this read so a JSON response cannot leak the storage path.
  */
 export async function findSlipForRead(
   db: Pool,
@@ -368,19 +386,24 @@ export async function findSlipForRead(
       status: SlipStatus;
       uploadedAt: Date;
       businessDate: string;
+      vehicleRegistration: string | null;
+      notes: string | null;
     }
   | undefined
 > {
   const result = await db.query<DetailRow>(
-    `SELECT id,
-            driver_id,
-            amount::text AS amount,
-            fuel_type,
-            status::text AS status,
-            uploaded_at,
-            business_date::text AS business_date
-     FROM fuel_slips
-     WHERE id = $1`,
+    `SELECT s.id,
+            s.driver_id,
+            s.amount::text AS amount,
+            s.fuel_type,
+            s.status::text AS status,
+            s.uploaded_at,
+            s.business_date::text AS business_date,
+            v.registration AS vehicle_registration,
+            s.notes
+     FROM fuel_slips AS s
+     LEFT JOIN vehicles AS v ON v.id = s.vehicle_id
+     WHERE s.id = $1`,
     [id],
   );
   const row = result.rows[0];
@@ -395,5 +418,43 @@ export async function findSlipForRead(
     status: asStatus(row.status),
     uploadedAt: asInstant(row.uploaded_at),
     businessDate: row.business_date,
+    vehicleRegistration: row.vehicle_registration,
+    notes: row.notes,
   };
+}
+
+export function toDriverSlip(slip: {
+  id: string;
+  amount: string;
+  fuelType: FuelType;
+  status: SlipStatus;
+  uploadedAt: Date;
+  businessDate: string;
+  vehicleRegistration: string | null;
+  notes: string | null;
+}): DriverSlipDetail {
+  return {
+    ...toPublicSlip(slip),
+    vehicleRegistration: slip.vehicleRegistration,
+    notes: slip.notes,
+  };
+}
+
+/**
+ * WHY: the signed link needs the object key, and that key must stay on the server.
+ * Matching the driver id here returns nothing for another person's slip, so the
+ * caller can answer 404 without saying the slip exists.
+ */
+export async function findOwnedPhotoKey(
+  db: Pool,
+  slipId: string,
+  driverId: string,
+): Promise<string | undefined> {
+  const result = await db.query<{ photo_key: string }>(
+    `SELECT photo_key
+     FROM fuel_slips
+     WHERE id = $1 AND driver_id = $2`,
+    [slipId, driverId],
+  );
+  return result.rows[0]?.photo_key;
 }
