@@ -7,6 +7,7 @@ import { requireMfa } from './modules/auth/mfa.ts';
 import { createAuthRouter } from './modules/auth/routes.ts';
 import { createCreditRouter } from './modules/credit/http.ts';
 import { createFinanceAlertRouter } from './modules/finance/alerts.ts';
+import { createFinanceFilterRouter } from './modules/finance/filters.ts';
 import { createFinanceSlipRouter } from './modules/slips/finance-http.ts';
 import { createSlipRouter } from './modules/slips/http.ts';
 import { createTotalsRouter } from './modules/totals/http.ts';
@@ -36,6 +37,7 @@ export function mountRoutes(
   mountRouter(parent, '/api/admin', createAuditRouter({ db: deps.db }));
   mountRouter(parent, '/api/vehicles', createVehicleReadRouter({ db: deps.db }));
   mountRouter(parent, '/api/finance', createFinanceAlertRouter({ db: deps.db }));
+  mountRouter(parent, '/api/finance', createFinanceFilterRouter({ db: deps.db }));
   mountRouter(
     parent,
     '/api/finance',
