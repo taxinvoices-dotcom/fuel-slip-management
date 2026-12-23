@@ -27,6 +27,7 @@ export type AuditListItem = {
 type AuditRow = {
   id: string;
   at: Date;
+  at_text: string;
   actor_id: string | null;
   actor_name: string | null;
   actor_role: string | null;
@@ -64,6 +65,9 @@ export function decodeAuditCursor(token: string): { at: string; id: string } | n
  * WHY: the list is the newest 50 events, using audit_log_at_idx. before, after, and the ip
  * stay off this response. A list of those payloads would repeat secrets and addresses that
  * the row was written to hold for one investigation, not for every page.
+ * The cursor stores `at` as the database text, including microseconds. JavaScript dates
+ * only keep milliseconds, and a millisecond cursor skips later microseconds in that same
+ * millisecond, so the next page would drop events.
  */
 export async function listAudit(
   pool: Pool,
@@ -105,6 +109,7 @@ export async function listAudit(
     `-- audit_log_at_idx (at DESC). The id breaks ties so a keyset page does not repeat a row.
      SELECT a.id::text AS id,
             a.at,
+            a.at::text AS at_text,
             a.actor_id,
             actor.name AS actor_name,
             a.actor_role,
@@ -134,9 +139,9 @@ export async function listAudit(
     reason: row.reason,
     requestId: row.request_id,
   }));
-  const last = events.at(-1);
+  const last = rows.at(-1);
   return {
     events,
-    nextCursor: hasMore && last ? encodeAuditCursor(last.at, last.id) : null,
+    nextCursor: hasMore && last ? encodeAuditCursor(last.at_text, last.id) : null,
   };
 }
