@@ -1,3 +1,30 @@
 .finance-slips-page {
   max-width: 40rem;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finance-slips-page__list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finance-slips-page__card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+}
+
+.finance-slips-page__card p {
+  margin: 0;
+}
+
+.finance-slips-page__amount {
+  font-weight: 700;
 }

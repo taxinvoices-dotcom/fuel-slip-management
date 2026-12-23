@@ -279,6 +279,29 @@ describe('finance totals', () => {
     expect(seriesSum).toBe(daySum);
   });
 
+  it('lists active drivers and vehicles for the finance filters', async () => {
+    const response = await request(mondayApp)
+      .get('/api/finance/filters')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(response.status).toBe(200);
+    expect(response.body.drivers).toEqual(
+      expect.arrayContaining([
+        { id: driverA, name: 'Driver A' },
+        { id: driverB, name: 'Driver B' },
+      ]),
+    );
+    expect(response.body.vehicles).toEqual(
+      expect.arrayContaining([{ id: vehicleId, registration: 'CA30001' }]),
+    );
+    expect(JSON.stringify(response.body)).not.toContain('@example.com');
+    const driver = await request(mondayApp)
+      .get('/api/finance/filters')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', driverCookie);
+    expect(driver.status).toBe(403);
+  });
+
   function buildApp(weekStartsOn: number, capture: (close: () => void) => void): Express {
     const sessions = createSession(pool, settings);
     capture(() => {

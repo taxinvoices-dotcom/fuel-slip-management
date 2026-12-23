@@ -1,26 +1,104 @@
 .finance-page {
-  max-width: 40rem;
+  max-width: 64rem;
+  display: grid;
+  gap: var(--space-4);
 }
 
-.finance-page__status,
+.finance-page__filters {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finance-page__filter {
+  display: grid;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.finance-page__filter select {
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.finance-page__cards {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finance-page__card,
+.finance-page__panel,
+.finance-page__slip {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+}
+
+.finance-page__card h2,
+.finance-page__panel h2,
+.finance-page__slip p,
+.finance-page__card p,
+.finance-page__panel p {
+  margin: 0;
+}
+
+.finance-page__figure {
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.finance-page__figure--overdrawn,
+.finance-page__overdrawn {
+  color: var(--color-danger);
+}
+
+.finance-page__range,
+.finance-page__queried {
+  font-size: 0.95rem;
+}
+
+.finance-page__amount {
+  font-weight: 700;
+}
+
 .finance-page__badge {
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-target);
-  font-size: 1rem;
-}
-
-.finance-page__badge {
   padding-inline: var(--space-3);
   border-radius: var(--radius-2);
   background: var(--color-primary);
   color: var(--color-on-primary);
   text-decoration: none;
+  width: fit-content;
 }
 
-.finance-page__help {
-  margin: var(--space-3) 0 0;
-  max-width: 40rem;
-  font-size: 1rem;
-  line-height: 1.5;
+.finance-page__slips {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finance-page details summary {
+  min-height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .finance-page__filters,
+  .finance-page__cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
