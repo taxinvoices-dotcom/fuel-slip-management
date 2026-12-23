@@ -9,6 +9,7 @@ type MoneyInputProps = {
   value: string;
   hint?: string;
   error?: string;
+  autoFocus?: boolean;
   onChange: (clean: string) => void;
 };
 
@@ -17,7 +18,15 @@ type MoneyInputProps = {
  * accepts exponent text and hands the value over as a float. The field emits a clean
  * string such as 1250.50, and the thousands spaces appear only while the field is blurred.
  */
-export function MoneyInput({ id, label, value, hint, error, onChange }: MoneyInputProps) {
+export function MoneyInput({
+  id,
+  label,
+  value,
+  hint,
+  error,
+  autoFocus,
+  onChange,
+}: MoneyInputProps) {
   const [focused, setFocused] = useState(false);
   const [typingError, setTypingError] = useState<string | undefined>();
   const shownError = error ?? typingError ?? moneyInputError(value);
@@ -33,6 +42,7 @@ export function MoneyInput({ id, label, value, hint, error, onChange }: MoneyInp
       className="money-input"
       inputMode="decimal"
       autoComplete="off"
+      autoFocus={autoFocus}
       value={display}
       onFocus={() => {
         setFocused(true);

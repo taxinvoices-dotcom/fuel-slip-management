@@ -1,3 +1,21 @@
+import 'fake-indexeddb/auto';
+
+/**
+ * WHY: jsdom has no setImmediate, so fake-indexeddb schedules work with setTimeout(0).
+ * Fake timers freeze that timeout, and a queue test cannot open the database. A
+ * microtask stand-in keeps IndexedDB moving while the retry clock is faked.
+ */
+if (typeof globalThis.setImmediate !== 'function') {
+  globalThis.setImmediate = ((handler: TimerHandler, ...args: unknown[]) => {
+    queueMicrotask(() => {
+      if (typeof handler === 'function') {
+        handler(...args);
+      }
+    });
+    return 0 as unknown as NodeJS.Immediate;
+  }) as unknown as typeof setImmediate;
+}
+
 /**
  * WHY: Node 26 exposes an experimental localStorage that stays unavailable unless
  * --localstorage-file is set. That global hides the jsdom store, and the vehicle
