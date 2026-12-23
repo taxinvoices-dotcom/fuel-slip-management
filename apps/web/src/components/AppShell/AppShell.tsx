@@ -1,9 +1,16 @@
+import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { IdleWarning } from '../../auth/IdleWarning.tsx';
 import { SessionEndedRedirect } from '../../auth/SessionEndedRedirect.tsx';
 import { useAuth } from '../../auth/AuthProvider.tsx';
 import { Button } from '../Button/Button.tsx';
 import './AppShell.css';
+
+// WHY: the slip queue uses IndexedDB and is only needed after a driver signs in.
+// Loading it with the shell would add that code to the first download for every role.
+const PendingQueue = lazy(() =>
+  import('../PendingQueue/PendingQueue.tsx').then((module) => ({ default: module.PendingQueue })),
+);
 
 /**
  * WHY: the menu hides screens a role cannot use. That is a convenience. The server
@@ -40,6 +47,15 @@ export function AppShell() {
     ...(import.meta.env.DEV ? ([['/dev/components', 'Components']] as const) : []),
   ];
 
+  useEffect(() => {
+    if (user?.role !== 'driver') {
+      return;
+    }
+    void import('../../lib/sendQueue.ts').then((module) => {
+      module.startSendQueue();
+    });
+  }, [user?.role]);
+
   return (
     <>
       <SessionEndedRedirect />
@@ -50,6 +66,11 @@ export function AppShell() {
             {label}
           </NavLink>
         ))}
+        {user?.role === 'driver' ? (
+          <Suspense fallback={null}>
+            <PendingQueue />
+          </Suspense>
+        ) : null}
         {user ? (
           <Button
             type="button"

@@ -12,6 +12,7 @@ type SelectProps = {
   value: string;
   options: SelectOption[];
   storageKey?: string;
+  emptyLabel?: string;
   onChange: (value: string) => void;
 };
 
@@ -40,6 +41,7 @@ export function Select({
   value,
   options,
   storageKey = LAST_VEHICLE_KEY,
+  emptyLabel = 'Choose a vehicle',
   onChange,
 }: SelectProps) {
   useEffect(() => {
@@ -63,11 +65,13 @@ export function Select({
         value={value}
         onChange={(event) => {
           const next = event.target.value;
-          rememberVehicle(next, storageKey);
+          if (next !== '') {
+            rememberVehicle(next, storageKey);
+          }
           onChange(next);
         }}
       >
-        <option value="">Choose a vehicle</option>
+        <option value="">{emptyLabel}</option>
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}

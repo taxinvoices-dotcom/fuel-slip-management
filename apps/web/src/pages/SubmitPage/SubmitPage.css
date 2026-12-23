@@ -1,3 +1,79 @@
 .submit-page {
   max-width: 40rem;
 }
+
+.submit-page__form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.submit-page__photo-button,
+.submit-page__gallery {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.submit-page__photo-button {
+  width: 100%;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.submit-page__gallery {
+  width: 100%;
+  border: 2px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.submit-page__file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.submit-page__preview {
+  width: 100%;
+  max-height: 20rem;
+  object-fit: contain;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+}
+
+.submit-page__more {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.submit-page__more summary {
+  min-height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.submit-page__field-error {
+  margin: var(--space-2) 0 0;
+  color: var(--color-danger);
+}
+
+.submit-page__progress {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.submit-page__progress progress {
+  width: 100%;
+  min-height: var(--space-3);
+}
