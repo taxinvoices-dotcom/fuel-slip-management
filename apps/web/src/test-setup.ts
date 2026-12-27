@@ -1,4 +1,11 @@
+import { configure } from '@testing-library/react';
 import 'fake-indexeddb/auto';
+
+/**
+ * WHY: the default findBy wait is one second. Under the full suite a mocked fetch can
+ * finish after that, and a passing screen then fails as if the button never appeared.
+ */
+configure({ asyncUtilTimeout: 5000 });
 
 /**
  * WHY: jsdom has no setImmediate, so fake-indexeddb schedules work with setTimeout(0).

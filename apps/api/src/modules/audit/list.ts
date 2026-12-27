@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import type { AuditAction } from './actions.ts';
+import { stripSecrets } from './record.ts';
 
 const PAGE_SIZE = 50;
 
@@ -22,6 +23,11 @@ export type AuditListItem = {
   entityId: string | null;
   reason: string | null;
   requestId: string | null;
+};
+
+export type AuditEventDetail = AuditListItem & {
+  before: unknown;
+  after: unknown;
 };
 
 type AuditRow = {
@@ -143,5 +149,50 @@ export async function listAudit(
   return {
     events,
     nextCursor: hasMore && last ? encodeAuditCursor(last.at_text, last.id) : null,
+  };
+}
+
+/**
+ * WHY: before and after stay off the list, because a page of those payloads would repeat
+ * every investigation snapshot. One opened row can show them. Secrets are stripped again
+ * on the way out, so a row written before that rule still cannot hand a hash to the screen.
+ */
+export async function readAuditEvent(pool: Pool, id: string): Promise<AuditEventDetail | null> {
+  const result = await pool.query<AuditRow & { before: unknown; after: unknown }>(
+    `SELECT a.id::text AS id,
+            a.at,
+            a.at::text AS at_text,
+            a.actor_id,
+            actor.name AS actor_name,
+            a.actor_role,
+            a.action,
+            a.entity_type,
+            a.entity_id,
+            a.reason,
+            a.request_id,
+            a.before,
+            a.after
+     FROM audit_log AS a
+     LEFT JOIN users AS actor ON actor.id = a.actor_id
+     WHERE a.id = $1::bigint`,
+    [id],
+  );
+  const row = result.rows[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    id: row.id,
+    at: row.at.toISOString(),
+    actorId: row.actor_id,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    action: row.action,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    reason: row.reason,
+    requestId: row.request_id,
+    before: row.before === null ? null : stripSecrets(row.before),
+    after: row.after === null ? null : stripSecrets(row.after),
   };
 }

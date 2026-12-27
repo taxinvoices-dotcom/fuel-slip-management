@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  johannesburgDayEnd,
+  johannesburgDayStart,
   johannesburgMonth,
   johannesburgToday,
   johannesburgWeek,
@@ -19,5 +21,10 @@ describe('johannesburg day', () => {
   it('starts the week on Monday and the month on the first', () => {
     expect(johannesburgWeek('2026-12-23')).toEqual({ from: '2026-12-21', to: '2026-12-27' });
     expect(johannesburgMonth('2026-12-23')).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+  });
+
+  it('turns a Johannesburg date into the start and end of that day', () => {
+    expect(johannesburgDayStart('2026-12-23')).toBe('2026-12-23T00:00:00.000+02:00');
+    expect(johannesburgDayEnd('2026-12-23')).toBe('2026-12-23T23:59:59.999+02:00');
   });
 });

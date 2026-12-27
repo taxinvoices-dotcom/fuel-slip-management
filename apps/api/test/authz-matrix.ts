@@ -32,6 +32,7 @@ export const authzMatrix: Record<string, Record<Actor, number>> = {
   },
   'POST /api/admin/users/:id/reset-mfa': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'GET /api/admin/audit': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
+  'GET /api/admin/audit/:id': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'GET /api/admin/vehicles': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'POST /api/admin/vehicles': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'PATCH /api/admin/vehicles/:id': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
