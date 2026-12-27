@@ -6,7 +6,7 @@ import { AppError, errorBody } from '../../lib/errors.ts';
 import { route } from '../../middleware/authz.ts';
 import { requestId } from '../auth/audit-request.ts';
 import { AUDIT_ACTIONS } from './actions.ts';
-import { decodeAuditCursor, listAudit, type AuditListFilters } from './list.ts';
+import { decodeAuditCursor, listAudit, readAuditEvent, type AuditListFilters } from './list.ts';
 
 const optionalText = z.preprocess(
   (value) => (value === '' ? undefined : value),
@@ -102,6 +102,34 @@ export function createAuditRouter(deps: { db: Pool }): Router {
       })
       .catch(next);
   });
+
+  route(
+    router,
+    'get',
+    '/audit/:id',
+    { roles: ['admin'] },
+    db,
+    (req: Request, res: Response, next) => {
+      const id = typeof req.params.id === 'string' ? req.params.id : '';
+      if (!/^\d+$/.test(id)) {
+        res
+          .status(400)
+          .json(errorBody('VALIDATION', 'The audit event id is not valid.', requestId(res)));
+        return;
+      }
+      readAuditEvent(db, id)
+        .then((event) => {
+          if (!event) {
+            res
+              .status(404)
+              .json(errorBody('NOT_FOUND', 'That audit event was not found.', requestId(res)));
+            return;
+          }
+          res.status(200).json({ event });
+        })
+        .catch(next);
+    },
+  );
 
   return router;
 }

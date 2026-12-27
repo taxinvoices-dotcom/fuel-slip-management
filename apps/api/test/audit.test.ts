@@ -315,6 +315,43 @@ describe('audit log', () => {
     expect(badAction.status).toBe(400);
   });
 
+  it('returns before and after for one event and keeps them off the list', async () => {
+    const requestId = `detail-${randomUUID()}`;
+    await record(pool, {
+      actor: { id: adminId, role: 'admin' },
+      action: 'user_updated',
+      entityType: 'user',
+      entityId: adminId,
+      before: { name: 'Admin Audit', role: 'admin', password: 'must-not-leak' },
+      after: { name: 'Admin Renamed', role: 'admin' },
+      req: { ip: '203.0.113.12', id: requestId, get: () => 'FuelSlipTest/1' },
+    });
+    const listed = await request(app)
+      .get('/api/admin/audit')
+      .query({ action: 'user_updated', actor: adminId })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(listed.status).toBe(200);
+    const row = (listed.body.events as { id: string; requestId: string; before?: unknown }[]).find(
+      (event) => event.requestId === requestId,
+    );
+    expect(row?.before).toBeUndefined();
+    expect(row?.id).toEqual(expect.any(String));
+    const detail = await request(app)
+      .get(`/api/admin/audit/${row?.id}`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(detail.status).toBe(200);
+    expect(detail.body.event.before).toEqual({ name: 'Admin Audit', role: 'admin' });
+    expect(detail.body.event.after).toEqual({ name: 'Admin Renamed', role: 'admin' });
+    expect(detail.body.event.ip).toBeUndefined();
+    const missing = await request(app)
+      .get('/api/admin/audit/999999999')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(missing.status).toBe(404);
+  });
+
   async function insertUser(
     name: string,
     email: string,

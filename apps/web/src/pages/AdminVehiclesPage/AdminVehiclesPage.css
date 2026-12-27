@@ -1,3 +1,11 @@
 .admin-vehicles-page {
-  max-width: 40rem;
+  max-width: 56rem;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-vehicles-page__form,
+.admin-vehicles-page__actions {
+  display: grid;
+  gap: var(--space-3);
 }

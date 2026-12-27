@@ -1,3 +1,48 @@
 .admin-users-page {
-  max-width: 40rem;
+  max-width: 56rem;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-users-page__search,
+.admin-users-page__form,
+.admin-users-page__secret,
+.admin-users-page__actions {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-users-page__filter {
+  display: grid;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.admin-users-page__filter select {
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.admin-users-page__secret {
+  padding: var(--space-3);
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+}
+
+.admin-users-page__password {
+  margin: 0;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 1.125rem;
+  word-break: break-all;
+}
+
+.admin-users-page__secret p {
+  margin: 0;
 }

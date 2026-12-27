@@ -1,3 +1,46 @@
 .admin-audit-page {
-  max-width: 40rem;
+  max-width: 64rem;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-audit-page__filters,
+.admin-audit-page__changes,
+.admin-audit-page__pairs {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-audit-page__filter {
+  display: grid;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.admin-audit-page__filter select {
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.admin-audit-page__pairs h2,
+.admin-audit-page__pairs p,
+.admin-audit-page__pairs dl,
+.admin-audit-page__pairs dd {
+  margin: 0;
+}
+
+.admin-audit-page__pairs dt {
+  font-weight: 600;
+}
+
+@media (min-width: 768px) {
+  .admin-audit-page__filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

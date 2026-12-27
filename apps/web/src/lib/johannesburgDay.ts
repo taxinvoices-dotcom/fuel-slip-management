@@ -34,6 +34,19 @@ export function johannesburgMonth(isoDate: string): { from: string; to: string }
   return { from, to: shiftIsoDate(next, -1) };
 }
 
+/**
+ * WHY: the audit API compares timestamps, and a business day is a Johannesburg day.
+ * SAST stays UTC+2 with no daylight saving, so the offset can be written on the date.
+ * Sending a UTC midnight would drop the first two hours of the Johannesburg morning.
+ */
+export function johannesburgDayStart(isoDate: string): string {
+  return `${isoDate}T00:00:00.000+02:00`;
+}
+
+export function johannesburgDayEnd(isoDate: string): string {
+  return `${isoDate}T23:59:59.999+02:00`;
+}
+
 export function shiftIsoDate(isoDate: string, days: number): string {
   const [year, month, day] = isoDate.split('-').map((part) => Number(part));
   const shifted = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) + days));
