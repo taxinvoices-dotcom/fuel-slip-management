@@ -55,6 +55,7 @@ export const authzMatrix: Record<string, Record<Actor, number>> = {
   'GET /api/finance/export': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'GET /api/finance/slips': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'GET /api/finance/slips/:id': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
+  'GET /api/finance/slips/:id/history': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'GET /api/finance/slips/:id/photo-url': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'POST /api/finance/slips/:id/status': { anonymous: 401, driver: 403, finance: 403, admin: 403 },
   'PATCH /api/finance/slips/:id': { anonymous: 401, driver: 403, finance: 403, admin: 403 },

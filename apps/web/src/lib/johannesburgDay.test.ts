@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { johannesburgToday, shiftIsoDate } from './johannesburgDay.ts';
+import {
+  johannesburgMonth,
+  johannesburgToday,
+  johannesburgWeek,
+  shiftIsoDate,
+} from './johannesburgDay.ts';
 
 describe('johannesburg day', () => {
   it('reads the calendar day in Africa/Johannesburg', () => {
@@ -9,5 +14,10 @@ describe('johannesburg day', () => {
   it('shifts a date across a month boundary', () => {
     expect(shiftIsoDate('2026-12-01', -1)).toBe('2026-11-30');
     expect(shiftIsoDate('2026-12-23', -29)).toBe('2026-11-24');
+  });
+
+  it('starts the week on Monday and the month on the first', () => {
+    expect(johannesburgWeek('2026-12-23')).toEqual({ from: '2026-12-21', to: '2026-12-27' });
+    expect(johannesburgMonth('2026-12-23')).toEqual({ from: '2026-12-01', to: '2026-12-31' });
   });
 });

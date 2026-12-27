@@ -290,6 +290,8 @@ export async function searchSlips(
 /**
  * WHY: the total is a second statement on the same filters, not a count of every slip in the table.
  * The page query stays a short index read. Finance asks for this only when the screen shows a figure.
+ * The joins to users and vehicles are left off: every filter is a fuel_slips column, and joining
+ * 500,000 slips to those tables pushed the unfiltered total past the 5 second statement timeout.
  */
 export async function readFilteredTotal(pool: Pool, filters: SlipFilters): Promise<FilteredTotal> {
   const params: unknown[] = [];
@@ -297,7 +299,7 @@ export async function readFilteredTotal(pool: Pool, filters: SlipFilters): Promi
   const result = await pool.query<{ amount: string; count: number }>(
     `SELECT trim(to_char(coalesce(sum(s.amount), 0), '${MONEY}')) AS amount,
             count(s.id)::int AS count
-     ${SLIP_FROM}
+     FROM fuel_slips AS s
      WHERE ${where}`,
     params,
   );
@@ -553,4 +555,56 @@ export async function writeSlipAudit(
     reason: event.reason,
     req,
   });
+}
+
+export type SlipHistoryEvent = {
+  at: string;
+  actorName: string | null;
+  actorRole: string | null;
+  action: string;
+  reason: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+};
+
+/**
+ * WHY: finance needs who changed a slip, what changed, and why. The company audit list is
+ * admin-only, and it leaves before and after off the response. This read is one slip, and it
+ * keeps view events out so a photo open does not hide the correction. Emails and addresses stay off.
+ */
+export async function readSlipHistory(db: Pool, slipId: string): Promise<SlipHistoryEvent[]> {
+  const result = await db.query<{
+    at: Date;
+    actor_name: string | null;
+    actor_role: string | null;
+    action: string;
+    reason: string | null;
+    before: Record<string, unknown> | null;
+    after: Record<string, unknown> | null;
+  }>(
+    `SELECT a.at,
+            actor.name AS actor_name,
+            a.actor_role,
+            a.action,
+            a.reason,
+            a.before,
+            a.after
+     FROM audit_log AS a
+     LEFT JOIN users AS actor ON actor.id = a.actor_id
+     WHERE a.entity_type = 'fuel_slip'
+       AND a.entity_id = $1
+       AND a.action IN ('slip_status_changed', 'slip_corrected', 'slip_voided')
+     ORDER BY a.at DESC, a.id DESC
+     LIMIT 50`,
+    [slipId],
+  );
+  return result.rows.map((row) => ({
+    at: row.at.toISOString(),
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    action: row.action,
+    reason: row.reason,
+    before: row.before,
+    after: row.after,
+  }));
 }
