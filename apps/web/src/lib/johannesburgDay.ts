@@ -12,6 +12,28 @@ export function johannesburgToday(now = new Date()): string {
   }).format(now);
 }
 
+/**
+ * WHY: the week starts on Monday, matching WEEK_STARTS_ON. The weekday is read from the
+ * calendar date itself, so a phone in another zone cannot move the Monday.
+ */
+export function johannesburgWeek(isoDate: string): { from: string; to: string } {
+  const [year, month, day] = isoDate.split('-').map((part) => Number(part));
+  const weekday = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1)).getUTCDay();
+  const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
+  const from = shiftIsoDate(isoDate, mondayOffset);
+  return { from, to: shiftIsoDate(from, 6) };
+}
+
+export function johannesburgMonth(isoDate: string): { from: string; to: string } {
+  const [yearText, monthText] = isoDate.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const from = `${yearText}-${monthText}-01`;
+  const next =
+    month === 12 ? `${year + 1}-01-01` : `${yearText}-${String(month + 1).padStart(2, '0')}-01`;
+  return { from, to: shiftIsoDate(next, -1) };
+}
+
 export function shiftIsoDate(isoDate: string, days: number): string {
   const [year, month, day] = isoDate.split('-').map((part) => Number(part));
   const shifted = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) + days));

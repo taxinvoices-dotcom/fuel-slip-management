@@ -30,6 +30,30 @@ describe('apiRequest', () => {
     });
   });
 
+  it('keeps the error body so a stale slip can be shown', async () => {
+    const body = {
+      error: {
+        code: 'STALE_VERSION',
+        message: 'This slip was saved by someone else. Reload it and try again.',
+        requestId: 'req-stale',
+      },
+      slip: { id: 'slip-1', version: 2, amount: '9.00' },
+    };
+    const error = await apiRequest('/api/finance/slips/slip-1', { method: 'PATCH' }, async () => {
+      return new Response(JSON.stringify(body), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      });
+    }).then(
+      () => {
+        throw new Error('expected an ApiError');
+      },
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ code: 'STALE_VERSION', body });
+  });
+
   it('sends credentials once and does not retry a POST', async () => {
     const calls: RequestInit[] = [];
     await apiRequest('/api/slips', { method: 'POST', body: '{}' }, async (_path, init) => {

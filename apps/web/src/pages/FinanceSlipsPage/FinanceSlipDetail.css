@@ -1,0 +1,60 @@
+.finance-slip-detail {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finance-slip-detail__fields,
+.finance-slip-detail__actions,
+.finance-slip-detail__history {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.finance-slip-detail__fields p,
+.finance-slip-detail__history p {
+  margin: 0;
+}
+
+.finance-slip-detail__amount {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.finance-slip-detail__photo-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+/* WHY: touch-action none lets the page keep the pinch. The zoom itself is a scale,
+   so a tap can enlarge the photo and two fingers can change that scale. */
+.finance-slip-detail__photo {
+  width: 100%;
+  max-height: 28rem;
+  object-fit: contain;
+  touch-action: none;
+  transform-origin: center center;
+}
+
+.finance-slip-detail__history {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.finance-slip-detail__conflict {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.finance-slip-detail__conflict p {
+  margin: 0;
+}
+
+/* WHY: the side panel is already a narrow column. A second split inside it squeezes the
+   photo into a strip. The phone page is full width, so the photo can sit above the entry. */
+.finance-slips-page__panel .finance-slip-detail {
+  grid-template-columns: 1fr;
+}

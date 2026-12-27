@@ -1,3 +1,41 @@
 .finance-credit-page {
-  max-width: 40rem;
+  max-width: 48rem;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finance-credit-page__form,
+.finance-credit-page__card {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finance-credit-page__card {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2);
+  background: var(--color-surface);
+}
+
+.finance-credit-page__card h2,
+.finance-credit-page__card p,
+.finance-credit-page p {
+  margin: 0;
+}
+
+.finance-credit-page__figure {
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.finance-credit-page__figure--overdrawn,
+.finance-credit-page__overdrawn {
+  color: var(--color-danger);
+}
+
+.finance-credit-page details summary {
+  min-height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
 }

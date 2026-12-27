@@ -16,6 +16,7 @@ import {
   decodeFinanceCursor,
   readFilteredTotal,
   readFinanceSlip,
+  readSlipHistory,
   reviewSlip,
   searchSlips,
   slipAuditView,
@@ -357,6 +358,30 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
         );
         const url = await deps.storage.getSignedPhotoUrl(slip.photoKey, PHOTO_URL_SECONDS);
         res.status(200).json({ url, expiresInSeconds: PHOTO_URL_SECONDS });
+      })
+      .catch(next);
+  });
+
+  route(router, 'get', '/slips/:id/history', staff, db, (req: Request, res: Response, next) => {
+    let id: string;
+    try {
+      id = slipId(req);
+    } catch (error) {
+      if (error instanceof AppError) {
+        sendError(res, error);
+        return;
+      }
+      next(error);
+      return;
+    }
+    readFinanceSlip(db, id)
+      .then(async (slip) => {
+        if (!slip) {
+          sendError(res, new AppError('NOT_FOUND', 404, 'That slip was not found.'));
+          return;
+        }
+        const events = await readSlipHistory(db, id);
+        res.status(200).json({ events });
       })
       .catch(next);
   });

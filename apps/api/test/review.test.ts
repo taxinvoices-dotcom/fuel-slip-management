@@ -369,12 +369,39 @@ describe('finance slip review', () => {
     expect(photo.body.url).toContain('signed=1');
   });
 
+  it('lists who changed a slip, what changed, and why', async () => {
+    const slip = await insertSlip({ amount: '5.00', at: '2026-06-03T10:00:00.000Z' });
+    const corrected = await request(app)
+      .patch(`/api/finance/slips/${slip}`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ amount: '9.00', reason: 'The photo shows nine rand.', expectedVersion: 1 });
+    expect(corrected.status).toBe(200);
+    const history = await request(app)
+      .get(`/api/finance/slips/${slip}/history`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(history.status).toBe(200);
+    expect(history.body.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'slip_corrected',
+          reason: 'The photo shows nine rand.',
+          before: expect.objectContaining({ amount: '5.00' }),
+          after: expect.objectContaining({ amount: '9.00' }),
+        }),
+      ]),
+    );
+    expect(JSON.stringify(history.body)).not.toContain('@example.com');
+  });
+
   it('refuses every finance slip route to a driver', async () => {
     const id = randomUUID();
     const calls = [
       request(app).get('/api/finance/slips'),
       request(app).get(`/api/finance/slips/${id}`),
       request(app).get(`/api/finance/slips/${id}/photo-url`),
+      request(app).get(`/api/finance/slips/${id}/history`),
       request(app).post(`/api/finance/slips/${id}/status`).send({}),
       request(app).patch(`/api/finance/slips/${id}`).send({}),
       request(app).post(`/api/finance/slips/${id}/void`).send({}),

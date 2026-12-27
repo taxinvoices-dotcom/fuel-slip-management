@@ -3,6 +3,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly requestId: string;
   readonly retryAfterSeconds: number | undefined;
+  readonly body: unknown;
 
   constructor(
     status: number,
@@ -10,6 +11,7 @@ export class ApiError extends Error {
     message: string,
     requestId: string,
     retryAfterSeconds?: number,
+    body?: unknown,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -17,6 +19,7 @@ export class ApiError extends Error {
     this.code = code;
     this.requestId = requestId;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.body = body;
   }
 }
 
@@ -64,10 +67,10 @@ export function toApiError(status: number, body: unknown, retryAfter?: number): 
       typeof error.message === 'string' &&
       typeof error.requestId === 'string'
     ) {
-      return new ApiError(status, error.code, error.message, error.requestId, retryAfter);
+      return new ApiError(status, error.code, error.message, error.requestId, retryAfter, body);
     }
   }
-  return new ApiError(status, 'INTERNAL', 'Something went wrong', 'unknown', retryAfter);
+  return new ApiError(status, 'INTERNAL', 'Something went wrong', 'unknown', retryAfter, body);
 }
 
 /**
