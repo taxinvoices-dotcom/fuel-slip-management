@@ -108,6 +108,31 @@ describe('auth routes', () => {
     expect(me.body.error.code).toBe('UNAUTHENTICATED');
   });
 
+  it('refuses a login body that contains a role or a driver id', async () => {
+    const withRole = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('X-Forwarded-For', '198.51.100.2')
+      .send({ email: 'driver.long@example.com', password: PASSWORD, role: 'admin' });
+    expect(withRole.status).toBe(400);
+    expect(withRole.body.error.code).toBe('VALIDATION');
+    expect(withRole.body.error.requestId).toEqual(expect.any(String));
+    expect(withRole.headers['set-cookie']).toBeUndefined();
+
+    const withDriver = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('X-Forwarded-For', '198.51.100.3')
+      .send({
+        email: 'driver.long@example.com',
+        password: PASSWORD,
+        driverId: '11111111-1111-4111-8111-111111111111',
+      });
+    expect(withDriver.status).toBe(400);
+    expect(withDriver.body.error.code).toBe('VALIDATION');
+    expect(withDriver.headers['set-cookie']).toBeUndefined();
+  });
+
   it('rejects a password that is too long before hashing it', async () => {
     const started = performance.now();
     const response = await postLogin('driver.long@example.com', 'x'.repeat(201), '198.51.100.1');

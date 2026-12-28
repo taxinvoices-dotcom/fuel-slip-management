@@ -1,4 +1,4 @@
-import type { UserRole } from '@fsms/shared';
+import { authProfileSchema, type UserRole } from '@fsms/shared';
 import type { AuthUser } from './types.ts';
 
 /**
@@ -50,27 +50,11 @@ export function lockMessage(retryAfterSeconds: number | undefined): string {
     : `This account is locked. Try again in ${minutes} minutes.`;
 }
 
+/**
+ * WHY: the profile schema lives in the shared package, which is also what OpenAPI is built
+ * from. Parsing here means a screen cannot treat a partial JSON object as a signed-in user.
+ */
 export function readAuthUser(body: unknown): AuthUser | null {
-  if (typeof body !== 'object' || body === null) {
-    return null;
-  }
-  const value = body as Record<string, unknown>;
-  if (
-    typeof value.id !== 'string' ||
-    typeof value.name !== 'string' ||
-    (value.role !== 'driver' && value.role !== 'finance' && value.role !== 'admin') ||
-    typeof value.mustChangePassword !== 'boolean' ||
-    typeof value.mfaRequired !== 'boolean' ||
-    typeof value.mfaEnrolled !== 'boolean'
-  ) {
-    return null;
-  }
-  return {
-    id: value.id,
-    name: value.name,
-    role: value.role,
-    mustChangePassword: value.mustChangePassword,
-    mfaRequired: value.mfaRequired,
-    mfaEnrolled: value.mfaEnrolled,
-  };
+  const parsed = authProfileSchema.safeParse(body);
+  return parsed.success ? parsed.data : null;
 }

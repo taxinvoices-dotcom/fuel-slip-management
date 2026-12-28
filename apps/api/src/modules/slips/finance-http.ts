@@ -1,10 +1,17 @@
-import type { FuelType, SlipStatus } from '@fsms/shared';
+import {
+  isPlainText,
+  optionalNoteSchema,
+  slipNumberSchema,
+  type FuelType,
+  type SlipStatus,
+} from '@fsms/shared';
 import type { Request, Response, Router } from 'express';
 import { Router as createRouter } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { AppError, errorBody } from '../../lib/errors.ts';
+import { queryKeysAllowed } from '../../lib/input.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from '../auth/audit-request.ts';
 import type { PhotoStorage } from '../storage/s3.ts';
@@ -28,10 +35,7 @@ import {
   type SlipPatch,
 } from './finance.ts';
 
-const optionalText = z.preprocess(
-  (value) => (value === '' ? undefined : value),
-  z.string().optional(),
-);
+const optionalText = z.string().min(1).max(2_000).optional();
 
 const searchSchema = z
   .object({
@@ -54,7 +58,7 @@ const searchSchema = z
 const statusSchema = z
   .object({
     status: z.enum(['verified', 'queried']),
-    note: z.string().trim().max(500).optional(),
+    note: optionalNoteSchema,
     expectedVersion: z.number().int().positive(),
   })
   .strict();
@@ -65,7 +69,7 @@ const patchSchema = z
     fuelType: z.enum(['petrol', 'diesel']).optional(),
     vehicleId: z.string().uuid().nullable().optional(),
     litres: z.string().nullable().optional(),
-    slipNumber: z.string().max(40).nullable().optional(),
+    slipNumber: z.union([slipNumberSchema, z.null()]).optional(),
     slipAt: z.string().optional(),
     reason: z.string().trim().min(5).max(300),
     expectedVersion: z.number().int().positive(),
@@ -167,7 +171,10 @@ function readFilters(query: unknown): {
   if (value.includeFilteredTotal !== undefined && value.includeFilteredTotal !== 'true') {
     throw new AppError('VALIDATION', 400, 'The slip search is not valid.');
   }
-  if (value.slipNumber !== undefined && value.slipNumber.length > 40) {
+  if (
+    value.slipNumber !== undefined &&
+    (value.slipNumber.length > 40 || !isPlainText(value.slipNumber))
+  ) {
     throw new AppError('VALIDATION', 400, 'The slip number must be 40 characters or fewer.');
   }
   return {
@@ -323,6 +330,10 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
   });
 
   route(router, 'get', '/slips/:id/photo-url', staff, db, (req: Request, res: Response, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      sendError(res, new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     const account = accountFrom(res);
     let id: string;
     try {
@@ -363,6 +374,10 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
   });
 
   route(router, 'get', '/slips/:id/history', staff, db, (req: Request, res: Response, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      sendError(res, new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     let id: string;
     try {
       id = slipId(req);
@@ -387,6 +402,10 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
   });
 
   route(router, 'get', '/slips/:id', staff, db, (req: Request, res: Response, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      sendError(res, new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     const account = accountFrom(res);
     let id: string;
     try {

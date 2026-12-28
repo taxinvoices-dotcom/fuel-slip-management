@@ -1,17 +1,26 @@
-import { MoneyError, parseMoney, type FuelType } from '@fsms/shared';
+import { MoneyError, parseMoney, slipNumberSchema, type FuelType } from '@fsms/shared';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors.ts';
 
 const MAX_AMOUNT_CENTS = 10_000_000n;
 const MAX_LITRES_CENTS = 99_999_999n;
-const SLIP_NUMBER_MAX = 40;
+
+const SLIP_FORM_KEYS = new Set([
+  'amount',
+  'fuelType',
+  'vehicleId',
+  'litres',
+  'slipNumber',
+  'idempotencyKey',
+  'confirmDuplicate',
+]);
 
 const slipFormSchema = z.object({
   amount: z.string().min(1).max(20),
   fuelType: z.enum(['petrol', 'diesel']),
   vehicleId: z.string().uuid().optional(),
   litres: z.string().min(1).max(20).optional(),
-  slipNumber: z.string().min(1).max(SLIP_NUMBER_MAX).optional(),
+  slipNumber: slipNumberSchema.optional(),
   idempotencyKey: z.string().uuid(),
   confirmDuplicate: z.string().optional(),
 });
@@ -122,18 +131,24 @@ function validationMessage(path: PropertyKey | undefined): string {
 }
 
 /**
- * WHY: the form is multipart text, and a client may also send driverId, slipAt, or uploadedAt.
- * Those keys are not copied into the object, so they cannot override the session or the clock.
+ * WHY: the form is multipart text. A client may also send driverId, role, slipAt, or
+ * uploadedAt. Ignoring those keys would hide the attempt, and a later change could start
+ * trusting them. Rejecting an unknown key keeps the driver and the clock on the server.
  * Only the string "true" confirms a duplicate. Any other value leaves the check in place.
  */
 export function readSlipForm(body: unknown): SlipForm {
   const source = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+  for (const key of Object.keys(source)) {
+    if (!SLIP_FORM_KEYS.has(key)) {
+      throw new AppError('VALIDATION', 400, 'Check the slip and try again.');
+    }
+  }
   const parsed = slipFormSchema.safeParse({
     amount: textField(source.amount),
     fuelType: textField(source.fuelType),
     vehicleId: textField(source.vehicleId),
     litres: textField(source.litres),
-    slipNumber: textField(source.slipNumber),
+    slipNumber: typeof source.slipNumber === 'string' ? source.slipNumber : undefined,
     idempotencyKey: textField(source.idempotencyKey),
     confirmDuplicate: textField(source.confirmDuplicate),
   });

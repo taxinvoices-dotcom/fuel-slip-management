@@ -3,15 +3,13 @@ import { Router as createRouter } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { AppError, errorBody } from '../../lib/errors.ts';
+import { queryKeysAllowed } from '../../lib/input.ts';
 import { route } from '../../middleware/authz.ts';
 import { requestId } from '../auth/audit-request.ts';
 import { AUDIT_ACTIONS } from './actions.ts';
 import { decodeAuditCursor, listAudit, readAuditEvent, type AuditListFilters } from './list.ts';
 
-const optionalText = z.preprocess(
-  (value) => (value === '' ? undefined : value),
-  z.string().optional(),
-);
+const optionalText = z.string().min(1).max(2_000).optional();
 
 const querySchema = z
   .object({
@@ -110,6 +108,10 @@ export function createAuditRouter(deps: { db: Pool }): Router {
     { roles: ['admin'] },
     db,
     (req: Request, res: Response, next) => {
+      if (!queryKeysAllowed(req.query, [])) {
+        res.status(400).json(errorBody('VALIDATION', 'The query is not valid.', requestId(res)));
+        return;
+      }
       const id = typeof req.params.id === 'string' ? req.params.id : '';
       if (!/^\d+$/.test(id)) {
         res

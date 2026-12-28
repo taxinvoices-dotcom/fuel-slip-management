@@ -8,6 +8,7 @@ import { toDataURL } from 'qrcode';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { errorBody } from '../../lib/errors.ts';
+import { jsonBodyIsEmpty } from '../../lib/input.ts';
 import { route } from '../../middleware/authz.ts';
 import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { auditFromRequest, requestId } from './audit-request.ts';
@@ -343,6 +344,10 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
   const { db, totpKey, now } = deps;
 
   route(router, 'post', '/mfa/setup', { roles: ['finance', 'admin'] }, db, (req, res, next) => {
+    if (!jsonBodyIsEmpty(req.body)) {
+      sendError(res, 400, 'VALIDATION', 'The request is not valid.');
+      return;
+    }
     const clock = now();
     requireUser(db, req, res, clock)
       .then(async (user) => {

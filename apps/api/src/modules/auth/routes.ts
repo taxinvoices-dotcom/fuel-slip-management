@@ -5,6 +5,7 @@ import { rateLimit } from 'express-rate-limit';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { errorBody } from '../../lib/errors.ts';
+import { jsonBodyIsEmpty, queryKeysAllowed } from '../../lib/input.ts';
 import { route } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from './audit-request.ts';
 import { mountMfaRoutes } from './mfa.ts';
@@ -147,6 +148,10 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   });
 
   route(router, 'post', '/logout', 'public', db, (req, res, next) => {
+    if (!jsonBodyIsEmpty(req.body)) {
+      res.status(400).json(errorBody('VALIDATION', 'The request is not valid.', requestId(res)));
+      return;
+    }
     // WHY: destroying the row ends the session even if the browser keeps the cookie. A later
     // request finds nothing to load.
     req.session.destroy((error) => {
@@ -159,6 +164,10 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   });
 
   route(router, 'get', '/me', 'authenticated', db, (req, res, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      res.status(400).json(errorBody('VALIDATION', 'The query is not valid.', requestId(res)));
+      return;
+    }
     const account = sessionAccount(req);
     if (!account) {
       res.status(401).json(errorBody('UNAUTHENTICATED', 'Sign in again.', requestId(res)));

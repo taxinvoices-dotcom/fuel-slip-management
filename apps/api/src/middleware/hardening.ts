@@ -205,8 +205,8 @@ export function requireJsonBody(): RequestHandler {
  * polling /healthz is not counted. Login and the authenticator challenge keep their own
  * tighter gates. This one is the ceiling for everything else.
  */
-export function apiRateLimit(): RequestHandler {
-  return limited(API_WINDOW_MS, API_REQUESTS_PER_MINUTE, 'Too many requests. Try again later.');
+export function apiRateLimit(limit = API_REQUESTS_PER_MINUTE): RequestHandler {
+  return limited(API_WINDOW_MS, limit, 'Too many requests. Try again later.');
 }
 
 /**
@@ -216,8 +216,8 @@ export function apiRateLimit(): RequestHandler {
  * A person signing in stays under it. One address must not be able to spend the whole
  * general budget on /api/auth.
  */
-export function authRateLimit(): RequestHandler {
-  return limited(AUTH_WINDOW_MS, AUTH_REQUESTS_PER_MINUTE, 'Too many attempts. Try again later.');
+export function authRateLimit(limit = AUTH_REQUESTS_PER_MINUTE): RequestHandler {
+  return limited(AUTH_WINDOW_MS, limit, 'Too many attempts. Try again later.');
 }
 
 /**

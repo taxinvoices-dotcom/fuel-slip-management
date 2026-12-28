@@ -25,6 +25,8 @@ export default defineConfig({
       'test/range.test.ts',
       'test/totals-guards.test.ts',
       'test/app.test.ts',
+      'test/openapi.test.ts',
+      'test/negative-input.test.ts',
       'test/web-static.test.ts',
       'test/env.test.ts',
       'test/capacity.test.ts',

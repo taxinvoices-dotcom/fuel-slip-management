@@ -16,6 +16,9 @@ Thumbs.db
 # WHY: JUnit files are produced by the test run and uploaded from CI. They are not source.
 test-results/
 
+# WHY: CI writes this file from the zod schemas before Schemathesis runs. It is not source.
+docs/openapi.json
+
 # WHY: the container state file holds the addresses of this run's Postgres and MinIO.
 apps/api/test/.containers.json
 

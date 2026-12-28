@@ -44,6 +44,8 @@ On this Windows laptop, Application Control blocks the Argon2 native addon. Run 
 
 The workflow installs, lints, typechecks, runs `npm test`, then runs `npm run test:mutation`. The API Vitest run uses `--sequence.shuffle`. Coverage thresholds fail the job. The mutation score must stay at or above 80%.
 
+A second job writes `docs/openapi.json` from the zod schemas, starts the API on the test database, and runs Schemathesis three times: a driver cookie, then a finance cookie, then an admin cookie. Stateful and negative generation are on. The job fails on a 5xx response, a body that does not match the documented schema, or a response slower than 2 seconds. `npm run openapi` writes the same file on a laptop. `GET /api/openapi.json` serves it whenever `NODE_ENV` is not `production`.
+
 `npm run test:mutation` starts Postgres and MinIO once, then runs Stryker. Each mutant reuses that pair.
 
 ## Factories and the clock
