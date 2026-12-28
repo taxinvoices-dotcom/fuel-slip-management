@@ -1,8 +1,7 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { createPool } from '../src/db/pool.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { withTransaction } from '../src/db/tx.ts';
 
 /**
@@ -16,12 +15,11 @@ function expectClientReleased(pool: Pool): void {
 }
 
 describe('database access', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(container.getConnectionUri(), 'up');
+    container = await startPostgres();
     pool = createPool(container.getConnectionUri());
   });
 

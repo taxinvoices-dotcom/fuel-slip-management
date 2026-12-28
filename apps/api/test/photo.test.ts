@@ -1,9 +1,10 @@
-import assert from 'node:assert/strict';
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { after, before, describe, it } from 'node:test';
+import { assert, after, before, describe, it } from './node-compat.ts';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
+import { containersAreRunning } from './containers-state.ts';
+import { ensurePhotoBucket, startMinio } from './containers.ts';
 import { AppError } from '../src/lib/errors.ts';
 import {
   PHOTO_QUEUE_WAITING_MAX,
@@ -167,6 +168,14 @@ describe('private photo bucket', () => {
   // owned by this test is the same private-bucket check on a laptop and in the workflow.
   // Skipping when localhost:9000 is down would let a public object through unnoticed.
   before(async () => {
+    // WHY: the API test script already started MinIO for the run. A second container
+    // would break the once-per-run rule. A lone node --test run still starts its own.
+    if (containersAreRunning()) {
+      const shared = await startMinio();
+      endpoint = shared.endpoint;
+      await ensurePhotoBucket(BUCKET);
+      return;
+    }
     minio = await new GenericContainer('pgsty/silo:latest')
       .withExposedPorts(9000)
       .withEnvironment({

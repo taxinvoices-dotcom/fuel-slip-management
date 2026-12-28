@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { assert, beforeEach, describe, it } from './node-compat.ts';
 import express, { type Router } from 'express';
 import {
   listRoutes,

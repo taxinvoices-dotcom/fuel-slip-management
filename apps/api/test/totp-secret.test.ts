@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { decryptTotpSecret, encryptTotpSecret } from '../src/modules/auth/totp-secret.ts';
 
 const key = Buffer.from('BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=', 'base64');

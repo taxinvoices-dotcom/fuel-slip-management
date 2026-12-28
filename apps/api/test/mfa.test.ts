@@ -1,4 +1,4 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { generate } from 'otplib';
 import { Pool } from 'pg';
@@ -7,7 +7,6 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { findAuditEvents, findUserById } from '../src/modules/auth/account.ts';
 import { requireMfa } from '../src/modules/auth/mfa.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
@@ -31,7 +30,7 @@ const settings: SessionSettings = {
 type Agent = ReturnType<typeof request.agent>;
 
 describe('authenticator enrolment', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSession: (() => void) | undefined;
@@ -41,8 +40,7 @@ describe('authenticator enrolment', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    container = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(container.getConnectionUri(), 'up');
+    container = await startPostgres();
     pool = new Pool({ connectionString: container.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSession = () => {
@@ -233,6 +231,21 @@ describe('authenticator enrolment', () => {
   });
 
   it('lets an admin reset the factor and end that user sessions', async () => {
+    // WHY: shuffle can run this case before the enrolment case. The reset has to enrol
+    // its own finance user, or the request sends an empty id and the route returns 400.
+    const targetId = await insertUser({
+      name: 'Finance Reset',
+      email: 'finance.reset@example.com',
+      role: 'finance',
+    });
+    const target = request.agent(app).set('Origin', TEST_APP_ORIGIN);
+    await login(target, 'finance.reset@example.com', '203.0.113.17');
+    const setup = await target.post('/api/auth/mfa/setup').send({});
+    const secret = new URL(setup.body.otpauthUrl as string).searchParams.get('secret');
+    const code = await generate({ secret: secret ?? '' });
+    const verified = await target.post('/api/auth/mfa/verify').send({ code });
+    expect(verified.status).toBe(200);
+
     const adminId = await insertUser({
       name: 'Admin Mfa',
       email: 'admin.mfa@example.com',
@@ -242,28 +255,54 @@ describe('authenticator enrolment', () => {
     const loggedIn = await login(admin, 'admin.mfa@example.com', '203.0.113.15');
     expect(loggedIn.status).toBe(200);
 
-    const reset = await admin.post('/api/auth/mfa/reset').send({ userId: financeId });
+    const reset = await admin.post('/api/auth/mfa/reset').send({ userId: targetId });
     expect(reset.status).toBe(204);
 
-    const signedOut = await financeAgent.get('/api/auth/me');
+    const signedOut = await target.get('/api/auth/me');
     expect(signedOut.status).toBe(401);
     const adminStillIn = await admin.get('/api/auth/me');
     expect(adminStillIn.status).toBe(200);
 
     const row = await pool.query<{ totp_enabled: boolean; totp_secret_enc: string | null }>(
       `SELECT totp_enabled, totp_secret_enc FROM users WHERE id = $1`,
-      [financeId],
+      [targetId],
     );
     expect(row.rows[0]?.totp_enabled).toBe(false);
     expect(row.rows[0]?.totp_secret_enc).toBeNull();
 
     const events = await findAuditEvents(pool, adminId);
     expect(events.some((event) => event.action === 'mfa_reset')).toBe(true);
-    const target = await pool.query<{ entity_id: string }>(
+    const resetRow = await pool.query<{ entity_id: string }>(
       `SELECT entity_id::text AS entity_id FROM audit_log WHERE action = 'mfa_reset' AND actor_id = $1`,
       [adminId],
     );
-    expect(target.rows[0]?.entity_id).toBe(financeId);
+    expect(resetRow.rows[0]?.entity_id).toBe(targetId);
+
+    const badId = await admin.post('/api/auth/mfa/reset').send({ userId: 'nope' });
+    expect(badId.status).toBe(400);
+    const missing = await admin
+      .post('/api/auth/mfa/reset')
+      .send({ userId: '11111111-1111-4111-8111-111111111111' });
+    expect(missing.status).toBe(404);
+    const financeIdForReset = await insertUser({
+      name: 'Finance Cannot Reset',
+      email: 'finance.cannot.reset@example.com',
+      role: 'finance',
+    });
+    const finance = request.agent(app).set('Origin', TEST_APP_ORIGIN);
+    await login(finance, 'finance.cannot.reset@example.com', '203.0.113.18');
+    const financeSetup = await finance.post('/api/auth/mfa/setup').send({});
+    const financeSecret = new URL(financeSetup.body.otpauthUrl as string).searchParams.get(
+      'secret',
+    );
+    const financeCode = await generate({ secret: financeSecret ?? '' });
+    const financeVerified = await finance.post('/api/auth/mfa/verify').send({ code: financeCode });
+    expect(financeVerified.status).toBe(200);
+    const financeReset = await finance
+      .post('/api/auth/mfa/reset')
+      .send({ userId: financeIdForReset });
+    expect(financeReset.status).toBe(403);
+    expect(financeReset.body.error.code).toBe('FORBIDDEN');
   });
 
   it('does not ask a driver to enrol', async () => {

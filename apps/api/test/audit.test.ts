@@ -2,14 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { withTransaction } from '../src/db/tx.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { AUDIT_ACTIONS } from '../src/modules/audit/actions.ts';
@@ -63,7 +62,7 @@ describe('audit action coverage', () => {
 });
 
 describe('audit log', () => {
-  let postgres: StartedPostgreSqlContainer;
+  let postgres: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSessions: (() => void) | undefined;
@@ -75,8 +74,7 @@ describe('audit log', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    postgres = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(postgres.getConnectionUri(), 'up');
+    postgres = await startPostgres();
     pool = new Pool({ connectionString: postgres.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSessions = () => {
@@ -313,6 +311,40 @@ describe('audit log', () => {
       .set('Origin', TEST_APP_ORIGIN)
       .set('Cookie', adminCookie);
     expect(badAction.status).toBe(400);
+    const badCursor = await request(app)
+      .get('/api/admin/audit')
+      .query({ cursor: 'not-a-cursor' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(badCursor.status).toBe(400);
+    const badEvent = await request(app)
+      .get('/api/admin/audit/abc')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(badEvent.status).toBe(400);
+    const missingEvent = await request(app)
+      .get('/api/admin/audit/999999999')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(missingEvent.status).toBe(404);
+    const badActor = await request(app)
+      .get('/api/admin/audit')
+      .query({ actor: 'nope' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(badActor.status).toBe(400);
+    const badFrom = await request(app)
+      .get('/api/admin/audit')
+      .query({ from: 'yesterday' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(badFrom.status).toBe(400);
+    const backwards = await request(app)
+      .get('/api/admin/audit')
+      .query({ from: '2026-12-07T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(backwards.status).toBe(400);
   });
 
   it('returns before and after for one event and keeps them off the list', async () => {

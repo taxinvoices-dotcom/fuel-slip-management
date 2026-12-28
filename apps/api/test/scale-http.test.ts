@@ -1,8 +1,7 @@
-import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { fileURLToPath } from 'node:url';
 import {
   SCALE_FETCH_TIMEOUT_MS,

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { CreateBucketCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  ensurePhotoBucket,
+  startMinio,
+  startPostgres,
+  type TestMinio,
+  type TestPostgres,
+} from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
@@ -10,7 +15,6 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
 import { createSession, type SessionSettings } from '../src/modules/auth/session.ts';
@@ -20,7 +24,6 @@ const PASSWORD = 'dev-fuel-slip';
 const TOTP_KEY = Buffer.from('BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=', 'base64');
 const HOUR = 60 * 60 * 1000;
 const BUCKET = 'fuel-slips';
-const MINIO_KEY = 'local:qrEicnb6csfWU2/HnWfIRCz3g0mGGXWqbrG5ONZyHig=';
 
 const settings: SessionSettings = {
   sessionSecret: 'test-only-session-secret-change-me-32ch',
@@ -35,8 +38,8 @@ const settings: SessionSettings = {
 const PUBLIC_KEYS = ['amount', 'businessDate', 'fuelType', 'id', 'status', 'uploadedAt'];
 
 describe('slip upload and reads', () => {
-  let postgres: StartedPostgreSqlContainer;
-  let minio: StartedTestContainer;
+  let postgres: TestPostgres;
+  let minio: TestMinio;
   let pool: Pool;
   let s3: S3Client;
   let storage: PhotoStorage;
@@ -56,21 +59,10 @@ describe('slip upload and reads', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    postgres = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(postgres.getConnectionUri(), 'up');
+    postgres = await startPostgres();
     pool = new Pool({ connectionString: postgres.getConnectionUri() });
-    minio = await new GenericContainer('pgsty/silo:latest')
-      .withExposedPorts(9000)
-      .withEnvironment({
-        MINIO_ROOT_USER: 'fsms',
-        MINIO_ROOT_PASSWORD: 'fsms_dev_secret',
-        MINIO_KMS_SECRET_KEY: MINIO_KEY,
-      })
-      .withCommand(['server', '/data'])
-      .withWaitStrategy(Wait.forHttp('/minio/health/live', 9000).forStatusCode(200))
-      .withStartupTimeout(120_000)
-      .start();
-    const endpoint = `http://${minio.getHost()}:${minio.getMappedPort(9000)}`;
+    minio = await startMinio();
+    const endpoint = minio.endpoint;
     storage = createPhotoStorage({
       endpoint,
       region: 'af-south-1',
@@ -84,7 +76,7 @@ describe('slip upload and reads', () => {
       forcePathStyle: true,
       credentials: { accessKeyId: 'fsms', secretAccessKey: 'fsms_dev_secret' },
     });
-    await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
+    await ensurePhotoBucket(BUCKET);
     const sessions = createSession(pool, settings);
     closeSession = () => {
       sessions.close();
@@ -348,16 +340,16 @@ describe('slip upload and reads', () => {
   });
 
   it('rejects a missing photo and a file that is not an image', async () => {
-    const missing = await postSlip(driverCookie, slipFields('12.00'), undefined);
+    const missing = await postSlip(driverCookie, slipFields('93.00'), undefined);
     expect(missing.status).toBe(400);
     expect(missing.body.error.code).toBe('MISSING_PHOTO');
     expect(missing.body.error.message).toBe('Choose a photo of the slip.');
 
-    const fake = await postSlip(driverCookie, slipFields('12.10'), Buffer.from('not a photo'));
+    const fake = await postSlip(driverCookie, slipFields('93.10'), Buffer.from('not a photo'));
     expect(fake.status).toBe(415);
     expect(fake.body.error.code).toBe('UNSUPPORTED_MEDIA');
     expect(
-      await count(`SELECT count(*)::int AS n FROM fuel_slips WHERE amount IN (12.00, 12.10)`),
+      await count(`SELECT count(*)::int AS n FROM fuel_slips WHERE amount IN (93.00, 93.10)`),
     ).toBe(0);
   });
 
@@ -525,6 +517,21 @@ describe('slip upload and reads', () => {
       .set('Cookie', adminCookie);
     expect(admin.status).toBe(200);
     expect(admin.body.id).toBe(newer.body.id);
+  });
+
+  it('rejects a page cursor that cannot be read', async () => {
+    const bad = await request(app)
+      .get('/api/slips/mine')
+      .query({ cursor: 'not-a-cursor' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', driverCookie);
+    expect(bad.status).toBe(400);
+    const repeated = await request(app)
+      .get('/api/slips/mine')
+      .query('cursor=one&cursor=two')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', driverCookie);
+    expect(repeated.status).toBe(400);
   });
 
   it('pages twenty slips and continues from the cursor', async () => {

@@ -15,3 +15,10 @@ Thumbs.db
 
 # WHY: JUnit files are produced by the test run and uploaded from CI. They are not source.
 test-results/
+
+# WHY: the container state file holds the addresses of this run's Postgres and MinIO.
+apps/api/test/.containers.json
+
+# WHY: Stryker writes a sandbox and a report for each mutation run.
+.stryker-tmp/
+reports/

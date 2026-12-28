@@ -1,11 +1,11 @@
-import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { Pool } from 'pg';
 import pino from 'pino';
 import request from 'supertest';
 import { createApp, type Queryable } from '../src/app.ts';
 import { AppError } from '../src/lib/errors.ts';
 import { testSecurity } from './app-security.ts';
+import { containersAreRunning, readContainersState } from './containers-state.ts';
 
 const logger = pino({ level: 'silent' });
 
@@ -15,6 +15,11 @@ const logger = pino({ level: 'silent' });
  * so the test does the same work with or without a developer's env file.
  */
 function readinessDatabaseUrl(): string {
+  // WHY: the API test script starts Postgres in Testcontainers before this file runs.
+  // Using that address means CI does not need a second database service.
+  if (containersAreRunning()) {
+    return readContainersState().postgresUrl;
+  }
   const configured = process.env.DATABASE_URL;
   if (configured !== undefined && configured.length > 0) {
     return configured;
