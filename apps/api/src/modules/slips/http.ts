@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { AppError, errorBody } from '../../lib/errors.ts';
+import { queryKeysAllowed } from '../../lib/input.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from '../auth/audit-request.ts';
 import { auditRequestFromTrail, record } from '../audit/record.ts';
@@ -165,8 +166,12 @@ export function createSlipRouter(deps: {
   );
 
   route(router, 'get', '/mine', { roles: ['driver'] }, db, (req, res, next) => {
-    // WHY: the id is the session account. The query string is not read for a driver id,
-    // so one driver cannot list another person's slips by changing the URL.
+    // WHY: the list is always the session account. A driver id in the query is an unknown
+    // field and is refused, so one driver cannot even ask for another person's slips.
+    if (!queryKeysAllowed(req.query, ['cursor'])) {
+      next(new AppError('VALIDATION', 400, 'The page cursor is not valid.'));
+      return;
+    }
     const driver = accountFrom(res);
     const rawCursor = req.query.cursor;
     let cursor: SlipCursor | null = null;
@@ -198,6 +203,10 @@ export function createSlipRouter(deps: {
    * even if signing then fails. Another driver's id is 404, the same as a missing slip.
    */
   route(router, 'get', '/:id/photo-url', { roles: ['driver'] }, db, (req, res, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      next(new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     const driver = accountFrom(res);
     const rawId = req.params.id;
     const parsed = z
@@ -232,6 +241,10 @@ export function createSlipRouter(deps: {
   });
 
   route(router, 'get', '/:id', 'authenticated', db, (req, res, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      next(new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     const account = accountFrom(res);
     const rawId = req.params.id;
     const parsed = z

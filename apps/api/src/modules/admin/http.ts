@@ -1,9 +1,10 @@
-import type { UserRole } from '@fsms/shared';
+import { personNameSchema, type UserRole } from '@fsms/shared';
 import type { Request, Response, Router } from 'express';
 import { Router as createRouter } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { errorBody } from '../../lib/errors.ts';
+import { jsonBodyIsEmpty } from '../../lib/input.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from '../auth/audit-request.ts';
 import {
@@ -29,7 +30,7 @@ const roleSchema = z.enum(['driver', 'finance', 'admin']);
 
 const createUserSchema = z
   .object({
-    name: z.string().trim().min(1).max(200),
+    name: personNameSchema,
     email: z.string().trim().email().max(200),
     phone: z.string().trim().min(1).max(30).nullable().optional(),
     role: roleSchema,
@@ -38,7 +39,7 @@ const createUserSchema = z
 
 const patchUserSchema = z
   .object({
-    name: z.string().trim().min(1).max(200).optional(),
+    name: personNameSchema.optional(),
     phone: z.string().trim().min(1).max(30).nullable().optional(),
     role: roleSchema.optional(),
   })
@@ -233,6 +234,10 @@ export function createAdminRouter(deps: { db: Pool }): Router {
   });
 
   route(router, 'post', '/users/:id/reset-password', { roles: ['admin'] }, db, (req, res, next) => {
+    if (!jsonBodyIsEmpty(req.body)) {
+      sendError(res, 400, 'VALIDATION', 'The request is not valid.');
+      return;
+    }
     const actor = actorFrom(res);
     const userId = userIdFrom(req);
     if (!actor) {
@@ -255,6 +260,10 @@ export function createAdminRouter(deps: { db: Pool }): Router {
   });
 
   route(router, 'post', '/users/:id/reset-mfa', { roles: ['admin'] }, db, (req, res, next) => {
+    if (!jsonBodyIsEmpty(req.body)) {
+      sendError(res, 400, 'VALIDATION', 'The request is not valid.');
+      return;
+    }
     const actor = actorFrom(res);
     const userId = userIdFrom(req);
     if (!actor) {
@@ -361,6 +370,10 @@ export function createAdminRouter(deps: { db: Pool }): Router {
   });
 
   route(router, 'post', '/vehicles/:id/deactivate', { roles: ['admin'] }, db, (req, res, next) => {
+    if (!jsonBodyIsEmpty(req.body)) {
+      sendError(res, 400, 'VALIDATION', 'The request is not valid.');
+      return;
+    }
     const actor = actorFrom(res);
     const vehicleId = userIdFrom(req);
     if (!actor) {
@@ -386,6 +399,10 @@ export function createAdminRouter(deps: { db: Pool }): Router {
 }
 
 function setActive(db: Pool, req: Request, res: Response, active: boolean): Promise<void> {
+  if (!jsonBodyIsEmpty(req.body)) {
+    sendError(res, 400, 'VALIDATION', 'The request is not valid.');
+    return Promise.resolve();
+  }
   const actor = actorFrom(res);
   const userId = userIdFrom(req);
   if (!actor) {

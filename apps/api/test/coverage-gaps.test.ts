@@ -321,6 +321,22 @@ describe('slip form fields', () => {
     expect(() => readSlipForm({ fuelType: 'petrol', idempotencyKey: key })).toThrow(
       'Enter an amount',
     );
+    expect(() =>
+      readSlipForm({
+        amount: '10.00',
+        fuelType: 'petrol',
+        idempotencyKey: key,
+        driverId: key,
+      }),
+    ).toThrow('Check the slip and try again.');
+    expect(() =>
+      readSlipForm({
+        amount: '10.00',
+        fuelType: 'petrol',
+        idempotencyKey: key,
+        role: 'admin',
+      }),
+    ).toThrow('Check the slip and try again.');
   });
 });
 

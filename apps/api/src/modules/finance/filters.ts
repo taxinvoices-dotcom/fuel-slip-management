@@ -1,7 +1,10 @@
 import type { Router } from 'express';
 import { Router as createRouter } from 'express';
 import type { Pool } from 'pg';
+import { errorBody } from '../../lib/errors.ts';
+import { queryKeysAllowed } from '../../lib/input.ts';
 import { route } from '../../middleware/authz.ts';
+import { requestId } from '../auth/audit-request.ts';
 
 export type FinanceFilterOptions = {
   drivers: { id: string; name: string }[];
@@ -34,7 +37,11 @@ export async function readFinanceFilters(db: Pool): Promise<FinanceFilterOptions
  */
 export function createFinanceFilterRouter(deps: { db: Pool }): Router {
   const router = createRouter();
-  route(router, 'get', '/filters', { roles: ['finance', 'admin'] }, deps.db, (_req, res, next) => {
+  route(router, 'get', '/filters', { roles: ['finance', 'admin'] }, deps.db, (req, res, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      res.status(400).json(errorBody('VALIDATION', 'The query is not valid.', requestId(res)));
+      return;
+    }
     readFinanceFilters(deps.db)
       .then((options) => {
         res.status(200).json(options);

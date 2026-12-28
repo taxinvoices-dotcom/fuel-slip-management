@@ -3,7 +3,10 @@ import compression from 'compression';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { pinoHttp } from 'pino-http';
 import { stdSerializers, type Logger } from 'pino';
+import { containsNullByte } from '@fsms/shared';
 import { AppError, errorBody } from './lib/errors.ts';
+import { queryKeysAllowed } from './lib/input.ts';
+import { openApiDocument } from './openapi.ts';
 import { redactRequestUrl } from './lib/request-log.ts';
 import { resolveRequestId } from './lib/request-id.ts';
 import { route } from './middleware/authz.ts';
@@ -49,6 +52,7 @@ export type AppDeps = {
   webRoot?: string;
   nodeEnv?: 'development' | 'test' | 'production';
   metricsToken?: string;
+  rateLimits?: { apiPerMinute?: number; authPerMinute?: number };
 };
 
 type RequestWithId = express.Request & { id?: string };
@@ -236,8 +240,8 @@ export function createApp(deps: AppDeps): Express {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  app.use('/api', apiRateLimit());
-  app.use('/api/auth', authRateLimit());
+  app.use('/api', apiRateLimit(deps.rateLimits?.apiPerMinute));
+  app.use('/api/auth', authRateLimit(deps.rateLimits?.authPerMinute));
   app.use(csrfOriginCheck(appOrigin));
   app.use(requireJsonBody());
 
@@ -245,7 +249,26 @@ export function createApp(deps: AppDeps): Express {
   // Photos arrive later as multipart with their own limit. A huge JSON body must not tie up the process.
   app.use(express.json({ limit: '100kb' }));
 
+  // WHY: Postgres rejects a null byte in text and the driver reports that as an unhandled
+  // error. Stopping it here returns the same 400 every route would, including ones that
+  // do not have their own string schema yet.
+  app.use((req, res, next) => {
+    if (containsNullByte(req.body) || containsNullByte(req.query) || containsNullByte(req.params)) {
+      res
+        .status(400)
+        .json(errorBody('VALIDATION', 'The request is not valid.', currentRequestId(res)));
+      return;
+    }
+    next();
+  });
+
   route(app, 'get', '/metrics', 'public', (req, res, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      res
+        .status(400)
+        .json(errorBody('VALIDATION', 'The query is not valid.', currentRequestId(res)));
+      return;
+    }
     // WHY: /metrics is not a public page. A private address may scrape it, and anyone
     // else must present the bearer token from config. A wrong or missing token gets the
     // same 401 as a signed-out call so the response does not reveal which check failed.
@@ -269,11 +292,23 @@ export function createApp(deps: AppDeps): Express {
       .catch(next);
   });
 
-  route(app, 'get', '/healthz', 'public', (_req, res) => {
+  route(app, 'get', '/healthz', 'public', (req, res) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      res
+        .status(400)
+        .json(errorBody('VALIDATION', 'The query is not valid.', currentRequestId(res)));
+      return;
+    }
     res.status(200).json({ status: 'ok' });
   });
 
-  route(app, 'get', '/readyz', 'public', (_req, res, next) => {
+  route(app, 'get', '/readyz', 'public', (req, res, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      res
+        .status(400)
+        .json(errorBody('VALIDATION', 'The query is not valid.', currentRequestId(res)));
+      return;
+    }
     databaseIsReady(deps.db)
       .then((ready) => {
         if (!ready) {
@@ -286,6 +321,21 @@ export function createApp(deps: AppDeps): Express {
       })
       .catch(next);
   });
+
+  // WHY: the document is public and does not need a session or the database. Serving it
+  // before the session store means a busy session table cannot hide the contract, and the
+  // staff authenticator check never sees the request. Production does not publish it.
+  if (nodeEnv !== 'production') {
+    route(app, 'get', '/api/openapi.json', 'public', (req, res) => {
+      if (!queryKeysAllowed(req.query, [])) {
+        res
+          .status(400)
+          .json(errorBody('VALIDATION', 'The query is not valid.', currentRequestId(res)));
+        return;
+      }
+      res.status(200).json(openApiDocument());
+    });
+  }
 
   // WHY: health checks stay in front of the session store. A database that can answer SELECT 1
   // must not be marked down because the session table is busy.

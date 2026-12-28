@@ -1,9 +1,10 @@
-import { MoneyError, parseMoney } from '@fsms/shared';
+import { MoneyError, optionalNoteSchema, parseMoney } from '@fsms/shared';
 import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { AppError, errorBody } from '../../lib/errors.ts';
+import { queryKeysAllowed } from '../../lib/input.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { record } from '../audit/record.ts';
 import { requestId } from '../auth/audit-request.ts';
@@ -38,7 +39,7 @@ const createSchema = z
     type: z.enum(['top_up', 'balance']),
     amount: z.string(),
     effectiveFrom: z.string(),
-    note: z.string().trim().max(500).optional(),
+    note: optionalNoteSchema,
   })
   .strict();
 
@@ -161,7 +162,11 @@ export function createCreditRouter(deps: { db: Pool }): Router {
       .catch(next);
   });
 
-  route(router, 'get', '/credit/summary', finance, db, (_req: Request, res: Response, next) => {
+  route(router, 'get', '/credit/summary', finance, db, (req: Request, res: Response, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      sendError(res, new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     readCreditSummary(deps.db)
       .then((summary) => {
         res.status(200).json(summary);
@@ -169,7 +174,11 @@ export function createCreditRouter(deps: { db: Pool }): Router {
       .catch(next);
   });
 
-  route(router, 'get', '/credit', finance, db, (_req: Request, res: Response, next) => {
+  route(router, 'get', '/credit', finance, db, (req: Request, res: Response, next) => {
+    if (!queryKeysAllowed(req.query, [])) {
+      sendError(res, new AppError('VALIDATION', 400, 'The query is not valid.'));
+      return;
+    }
     listCredit(deps.db)
       .then((entries) => {
         res.status(200).json({ entries });

@@ -28,6 +28,32 @@ if (process.env.FSMS_SKIP_DOTENV !== '1') {
   loadDotenv({ path: envPath });
 }
 
+/**
+ * WHY: one person stays under the built-in ceilings. The contract job sends many calls and
+ * sets these names so a 429 does not hide a real 500. An unset or unusable value keeps the
+ * ceiling. The numbers are not secrets.
+ */
+function rateLimitFromEnv(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.length === 0) {
+    return undefined;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 1_000_000) {
+    return undefined;
+  }
+  return value;
+}
+
+function rateLimitsFromEnv(): { apiPerMinute?: number; authPerMinute?: number } | undefined {
+  const apiPerMinute = rateLimitFromEnv('API_RATE_LIMIT_PER_MINUTE');
+  const authPerMinute = rateLimitFromEnv('API_AUTH_RATE_LIMIT_PER_MINUTE');
+  if (apiPerMinute === undefined && authPerMinute === undefined) {
+    return undefined;
+  }
+  return { apiPerMinute, authPerMinute };
+}
+
 const config = loadEnvOrExit();
 const logger = pino({ level: config.nodeEnv === 'production' ? 'info' : 'debug' });
 
@@ -80,6 +106,7 @@ function start(): void {
     webRoot: config.nodeEnv === 'production' && existsSync(webDist) ? webDist : undefined,
     nodeEnv: config.nodeEnv,
     metricsToken: config.metricsToken,
+    rateLimits: rateLimitsFromEnv(),
   });
 
   const server = app.listen(config.port, () => {

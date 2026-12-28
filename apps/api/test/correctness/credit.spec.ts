@@ -73,6 +73,7 @@ describe('engen credit correctness', () => {
 
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     console.log(`correctness credit examples: cases=${cases}`);
+    expect(cases).toBeGreaterThanOrEqual(6);
   }, 180_000);
 
   it('matches random top-ups, snapshots, and slips to an independent calculation', async () => {
@@ -97,7 +98,10 @@ describe('engen credit correctness', () => {
       cases += 1;
     }
     console.log(`correctness credit sequences: cases=${cases}`);
-    expect(cases).toBeGreaterThanOrEqual(30);
+    // WHY: Vitest shuffles tests, so the six worked examples may run after this one.
+    // Counting only this loop still fails if a sequence was skipped. The examples test
+    // asserts its own six cases.
+    expect(cases).toBeGreaterThanOrEqual(24);
   }, 180_000);
 
   async function clearLedger(): Promise<void> {

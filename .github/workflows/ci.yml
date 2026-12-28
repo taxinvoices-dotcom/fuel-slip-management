@@ -85,3 +85,129 @@ jobs:
           path: apps/web/dist
           retention-days: 7
           if-no-files-found: error
+
+  contract:
+    name: contract
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fsms
+          POSTGRES_PASSWORD: fsms_dev_password
+          POSTGRES_DB: fsms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fsms -d fsms"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: npm ci
+
+      - name: Install Schemathesis
+        run: pip install 'schemathesis>=4.36,<5'
+
+      - name: Migrate and seed
+        env:
+          DATABASE_URL: postgresql://fsms:fsms_dev_password@localhost:5432/fsms
+          FSMS_SKIP_DOTENV: '1'
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Write OpenAPI document
+        run: npm run openapi
+
+      - name: Schemathesis
+        env:
+          NODE_ENV: development
+          PORT: '3000'
+          DATABASE_URL: postgresql://fsms:fsms_dev_password@localhost:5432/fsms
+          DB_POOL_MAX: '10'
+          DB_STATEMENT_TIMEOUT_MS: '5000'
+          DB_CONNECTION_TIMEOUT_MS: '2000'
+          SESSION_SECRET: dev-only-session-secret-change-me-32chars
+          TOTP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          APP_ORIGIN: http://localhost:5173
+          S3_ENDPOINT: http://127.0.0.1:9000
+          S3_REGION: af-south-1
+          S3_BUCKET: fuel-slips
+          S3_ACCESS_KEY: fsms
+          S3_SECRET_KEY: fsms_dev_secret
+          EMAIL_PROVIDER: smtp
+          SMTP_HOST: localhost
+          SMTP_PORT: '1025'
+          SMTP_FROM: Fuel Slips <slips@localhost>
+          WEEK_STARTS_ON: '1'
+          TZ: Africa/Johannesburg
+          FSMS_SKIP_DOTENV: '1'
+          API_RATE_LIMIT_PER_MINUTE: '100000'
+          API_AUTH_RATE_LIMIT_PER_MINUTE: '100000'
+        run: |
+          node apps/api/src/server.ts &
+          api_pid=$!
+          trap 'kill "$api_pid"' EXIT
+          ready=0
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/healthz >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+          cookie_for() {
+            curl -sS -D - -o /dev/null \
+              -H 'Origin: http://localhost:5173' \
+              -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$1\",\"password\":\"dev-fuel-slip\"}" \
+              http://127.0.0.1:3000/api/auth/login \
+              | awk 'BEGIN{IGNORECASE=1} /^set-cookie: fsid=/{ split($0, parts, ";"); sub(/^set-cookie: /i, "", parts[1]); print parts[1]; exit }'
+          }
+          run_role() {
+            test -n "$1"
+            schemathesis run http://127.0.0.1:3000/api/openapi.json \
+              --url http://127.0.0.1:3000 \
+              --checks not_a_server_error,response_schema_conformance \
+              --mode all \
+              --phases examples,coverage,fuzzing,stateful \
+              --max-response-time 2 \
+              --max-examples 10 \
+              --workers 1 \
+              --request-timeout 10 \
+              --generation-database :memory: \
+              --header "Origin: http://localhost:5173" \
+              --header "Cookie: $1"
+          }
+          driver_cookie="$(cookie_for driver01@dev.example)"
+          finance_cookie="$(cookie_for finance.one@dev.example)"
+          admin_cookie="$(cookie_for admin@dev.example)"
+          run_role "$driver_cookie"
+          run_role "$finance_cookie"
+          run_role "$admin_cookie"
+
+      - name: Upload OpenAPI document
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: docs/openapi.json
+          retention-days: 7
+          if-no-files-found: error

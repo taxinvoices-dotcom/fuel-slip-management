@@ -11,6 +11,7 @@ export const authzMatrix: Record<string, Record<Actor, number>> = {
   'GET /healthz': { anonymous: 200, driver: 200, finance: 200, admin: 200 },
   'GET /metrics': { anonymous: 200, driver: 200, finance: 200, admin: 200 },
   'GET /readyz': { anonymous: 200, driver: 200, finance: 200, admin: 200 },
+  'GET /api/openapi.json': { anonymous: 200, driver: 200, finance: 200, admin: 200 },
   'POST /api/auth/login': { anonymous: 400, driver: 400, finance: 400, admin: 400 },
   'POST /api/auth/logout': { anonymous: 204, driver: 204, finance: 204, admin: 204 },
   'GET /api/auth/me': { anonymous: 401, driver: 200, finance: 200, admin: 200 },

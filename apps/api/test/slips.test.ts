@@ -46,7 +46,6 @@ describe('slip upload and reads', () => {
   let app: Express;
   let closeSession: (() => void) | undefined;
   let passwordHash = '';
-  let driverId = '';
   let otherDriverId = '';
   let financeId = '';
   let adminId = '';
@@ -90,7 +89,7 @@ describe('slip upload and reads', () => {
         mountRoutes(expressApp, { db: pool, totpKey: TOTP_KEY, storage });
       },
     });
-    driverId = await insertUser('Driver One', 'driver.slips@example.com', 'driver');
+    await insertUser('Driver One', 'driver.slips@example.com', 'driver');
     otherDriverId = await insertUser('Driver Two', 'driver.other@example.com', 'driver');
     financeId = await insertUser('Finance One', 'finance.slips@example.com', 'finance');
     adminId = await insertUser('Admin One', 'admin.slips@example.com', 'admin');
@@ -402,26 +401,24 @@ describe('slip upload and reads', () => {
     expect(allowed.status).toBe(201);
   });
 
-  it('ignores a client driver id and client timestamps', async () => {
-    const response = await postSlip(
+  it('refuses a body that contains a driver id or a role', async () => {
+    const before = await count(`SELECT count(*)::int AS n FROM fuel_slips`);
+    const withDriver = await postSlip(
       driverCookie,
-      slipFields('90.00', {
-        driverId: otherDriverId,
-        slipAt: '2000-01-01T00:00:00.000Z',
-        uploadedAt: '2000-01-01T00:00:00.000Z',
-      }),
+      slipFields('90.00', { driverId: otherDriverId }),
       await photo(50),
     );
-    expect(response.status).toBe(201);
-    const row = await pool.query<{ driver_id: string; slip_at: Date }>(
-      `SELECT driver_id, slip_at FROM fuel_slips WHERE id = $1`,
-      [response.body.id],
+    expect(withDriver.status).toBe(400);
+    expect(withDriver.body.error.code).toBe('VALIDATION');
+    expect(withDriver.body.error.requestId).toEqual(expect.any(String));
+    const withRole = await postSlip(
+      driverCookie,
+      slipFields('91.00', { role: 'admin' }),
+      await photo(51),
     );
-    expect(row.rows[0]?.driver_id).toBe(driverId);
-    expect(row.rows[0]?.driver_id).not.toBe(otherDriverId);
-    const slipAt = row.rows[0]?.slip_at;
-    expect(slipAt).toBeInstanceOf(Date);
-    expect(Math.abs(Date.now() - (slipAt?.getTime() ?? 0))).toBeLessThan(120_000);
+    expect(withRole.status).toBe(400);
+    expect(withRole.body.error.code).toBe('VALIDATION');
+    expect(await count(`SELECT count(*)::int AS n FROM fuel_slips`)).toBe(before);
   });
 
   it('lists the signed-in driver newest first and hides another driver', async () => {
@@ -435,10 +432,16 @@ describe('slip upload and reads', () => {
 
     const mine = await request(app)
       .get('/api/slips/mine')
-      .query({ driverId: otherDriverId })
       .set('Origin', TEST_APP_ORIGIN)
       .set('Cookie', driverCookie);
     expect(mine.status).toBe(200);
+    const named = await request(app)
+      .get('/api/slips/mine')
+      .query({ driverId: otherDriverId })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', driverCookie);
+    expect(named.status).toBe(400);
+    expect(named.body.error.code).toBe('VALIDATION');
     expect(mine.body.slips[0].id).toBe(newer.body.id);
     expect(mine.body.slips[1].id).toBe(older.body.id);
     expect(mine.body.slips.some((slip: { id: string }) => slip.id === theirs.body.id)).toBe(false);
