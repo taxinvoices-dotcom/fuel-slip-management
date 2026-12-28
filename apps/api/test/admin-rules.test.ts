@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { generateOneTimePassword } from '../src/modules/admin/password.ts';
 import { checkPasswordPolicy } from '../src/modules/auth/password.ts';
 import {

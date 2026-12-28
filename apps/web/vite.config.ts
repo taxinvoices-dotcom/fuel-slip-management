@@ -102,5 +102,7 @@ export default defineConfig({
     outputFile: {
       junit: '../../test-results/web.xml',
     },
+    // WHY: a failed test is a failure. A retry would hide a race and let CI pass on the second try.
+    retry: 0,
   },
 });

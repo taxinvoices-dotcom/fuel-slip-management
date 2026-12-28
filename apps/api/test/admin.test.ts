@@ -1,4 +1,4 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
@@ -6,7 +6,6 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { TEST_APP_ORIGIN, testSecurity, unusedPhotoStorage } from './app-security.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { verifyPassword } from '../src/modules/auth/password.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
@@ -30,7 +29,7 @@ const settings: SessionSettings = {
 type Agent = ReturnType<typeof request.agent>;
 
 describe('admin users and vehicles', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSession: (() => void) | undefined;
@@ -42,8 +41,7 @@ describe('admin users and vehicles', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    container = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(container.getConnectionUri(), 'up');
+    container = await startPostgres();
     pool = new Pool({ connectionString: container.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSession = () => {
@@ -230,16 +228,20 @@ describe('admin users and vehicles', () => {
     expect((await login(driver, 'driver.two@example.com', '203.0.113.52')).status).toBe(200);
     const plates = await driver.get('/api/vehicles/active');
     expect(plates.status).toBe(200);
-    expect(plates.body.vehicles).toEqual([
-      { id: created.body.vehicle.id, registration: 'CA123GP' },
-    ]);
+    // WHY: shuffle can create other vehicles in this file first. The list must include
+    // this plate, and it must not have to be the only row.
+    expect(plates.body.vehicles).toEqual(
+      expect.arrayContaining([{ id: created.body.vehicle.id, registration: 'CA123GP' }]),
+    );
 
     const hidden = await adminAgent
       .post(`/api/admin/vehicles/${created.body.vehicle.id}/deactivate`)
       .send({});
     expect(hidden.status).toBe(204);
     const after = await driver.get('/api/vehicles/active');
-    expect(after.body.vehicles).toEqual([]);
+    expect(after.body.vehicles).not.toEqual(
+      expect.arrayContaining([{ id: created.body.vehicle.id, registration: 'CA123GP' }]),
+    );
     expect(replacement).toBeTruthy();
     const vehicleAudit = await pool.query<{ action: string }>(
       `SELECT action FROM audit_log
@@ -312,5 +314,76 @@ describe('admin users and vehicles', () => {
     expect(dumped).not.toContain('password_hash');
     expect(dumped).not.toContain('argon2');
     expect(dumped).not.toContain(PLANTED_SECRET);
+  });
+
+  it('rejects a bad admin body, a bad id, and a missing row', async () => {
+    const badUser = await adminAgent.post('/api/admin/users').send({ name: '' });
+    expect(badUser.status).toBe(400);
+    const badList = await adminAgent.get('/api/admin/users').query({ limit: 0 });
+    expect(badList.status).toBe(400);
+    const badId = await adminAgent.patch('/api/admin/users/not-a-uuid').send({ name: 'Pat' });
+    expect(badId.status).toBe(400);
+    const missing = await adminAgent
+      .patch('/api/admin/users/11111111-1111-4111-8111-111111111111')
+      .send({ name: 'Pat' });
+    expect(missing.status).toBe(404);
+    const emptyPatch = await adminAgent.patch(`/api/admin/users/${driverId}`).send({});
+    expect(emptyPatch.status).toBe(400);
+    const enabled = await adminAgent.post(`/api/admin/users/${driverId}/enable`).send({});
+    expect(enabled.status).toBe(204);
+    const missingReset = await adminAgent
+      .post('/api/admin/users/11111111-1111-4111-8111-111111111111/reset-password')
+      .send({});
+    expect(missingReset.status).toBe(404);
+    const missingMfa = await adminAgent
+      .post('/api/admin/users/11111111-1111-4111-8111-111111111111/reset-mfa')
+      .send({});
+    expect(missingMfa.status).toBe(404);
+    const badVehicle = await adminAgent.post('/api/admin/vehicles').send({ registration: '' });
+    expect(badVehicle.status).toBe(400);
+    const badVehicleId = await adminAgent
+      .patch('/api/admin/vehicles/not-a-uuid')
+      .send({ description: 'Yard' });
+    expect(badVehicleId.status).toBe(400);
+    const missingVehicle = await adminAgent
+      .post('/api/admin/vehicles/11111111-1111-4111-8111-111111111111/deactivate')
+      .send({});
+    expect(missingVehicle.status).toBe(404);
+    const badCursor = await adminAgent.get('/api/vehicles/active').query({ cursor: '!!!' });
+    expect(badCursor.status).toBe(400);
+
+    const first = await adminAgent.post('/api/admin/vehicles').send({ registration: 'CA90001' });
+    const second = await adminAgent.post('/api/admin/vehicles').send({ registration: 'CA90002' });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    const clash = await adminAgent
+      .patch(`/api/admin/vehicles/${second.body.vehicle.id}`)
+      .send({ registration: 'CA90001' });
+    expect(clash.status).toBe(409);
+    const invalidPlate = await adminAgent
+      .patch(`/api/admin/vehicles/${second.body.vehicle.id}`)
+      .send({ registration: 'A'.repeat(33) });
+    expect(invalidPlate.status).toBe(400);
+    expect(invalidPlate.body.error.code).toBe('REGISTRATION_INVALID');
+    const missingPatch = await adminAgent
+      .patch('/api/admin/vehicles/11111111-1111-4111-8111-111111111111')
+      .send({ description: 'Gone' });
+    expect(missingPatch.status).toBe(404);
+    const stopped = await adminAgent
+      .post(`/api/admin/vehicles/${first.body.vehicle.id}/deactivate`)
+      .send({});
+    expect(stopped.status).toBe(204);
+    const stoppedAgain = await adminAgent
+      .post(`/api/admin/vehicles/${first.body.vehicle.id}/deactivate`)
+      .send({});
+    expect(stoppedAgain.status).toBe(204);
+    const badVehicleList = await adminAgent.get('/api/admin/vehicles').query({ limit: 0 });
+    expect(badVehicleList.status).toBe(400);
+    const missingDisable = await adminAgent
+      .post('/api/admin/users/11111111-1111-4111-8111-111111111111/disable')
+      .send({});
+    expect(missingDisable.status).toBe(404);
+    const badDisable = await adminAgent.post('/api/admin/users/not-a-uuid/disable').send({});
+    expect(badDisable.status).toBe(400);
   });
 });

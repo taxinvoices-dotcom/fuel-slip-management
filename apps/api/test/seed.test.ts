@@ -1,8 +1,7 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import { verify } from 'argon2';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runMigrations } from '../src/db/migrate.ts';
 import { seedDev } from '../../../scripts/seed-dev.ts';
 import { SeedExistsError } from '../../../scripts/seed-guard.ts';
 import { DEV_PASSWORD } from '../../../scripts/seed-plan.ts';
@@ -11,15 +10,14 @@ import { seedPerf } from '../../../scripts/seed-perf.ts';
 const PERF_ROWS = 2_000;
 
 describe('seed data', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   const previousNodeEnv = process.env.NODE_ENV;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
-    container = await new PostgreSqlContainer('postgres:16').start();
+    container = await startPostgres();
     pool = new Pool({ connectionString: container.getConnectionUri() });
-    await runMigrations(container.getConnectionUri(), 'up');
   }, 180_000);
 
   afterAll(async () => {

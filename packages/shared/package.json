@@ -11,10 +11,13 @@
     "dev": "tsc --watch --noEmit --preserveWatchOutput",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "//test": "WHY: Node's built-in runner executes TypeScript directly. Vitest pulls in a native Rollup addon, which Windows Application Control blocks on this machine.",
-    "test": "node ../../scripts/run-node-tests.mjs shared src"
+    "test": "vitest run --coverage"
   },
   "dependencies": {
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^4.1.12",
+    "vitest": "^4.1.12"
   }
 }

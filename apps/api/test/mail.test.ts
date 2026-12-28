@@ -1,8 +1,7 @@
-import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { backoffMinutes, MAX_DELIVERY_ATTEMPTS } from '../src/modules/mail/backoff.ts';
 import { redactEmailAddresses, slipNoticeText } from '../src/modules/mail/message.ts';
 import { createEmailProvider, createResendProvider } from '../src/modules/mail/provider.ts';

@@ -1,0 +1,85 @@
+# Testing
+
+This note says how to run each test type on a laptop and in CI.
+
+## What runs where
+
+| Suite            | Command                                 | What it covers                                  |
+| ---------------- | --------------------------------------- | ----------------------------------------------- |
+| All workspaces   | `npm test`                              | Shared, web, and API tests, with coverage gates |
+| Shared           | `npm test -w @fsms/shared`              | Money helper and request schemas                |
+| Web              | `npm test -w @fsms/web`                 | Page and helper tests in jsdom                  |
+| API              | `npm test -w @fsms/api`                 | Seed and explain checks, then the Vitest suite  |
+| Integration only | `npm run test:integration -w @fsms/api` | Vitest files that use Postgres and MinIO        |
+| Flaky check      | `npm run test:flaky-check`              | The integration suite five times, shuffled      |
+| Mutation         | `npm run test:mutation`                 | Stryker on money, totals, credit, and password  |
+
+Docker must be running for the API integration tests. The suite starts PostgreSQL 16 and MinIO once, then copies a migrated template database for each test file.
+
+## Coverage
+
+CI fails when coverage drops below these gates:
+
+- API and shared: 85% statements, 80% branches
+- 100% lines on `packages/shared/src/money.ts`
+- 100% lines on `apps/api/src/modules/totals`, `apps/api/src/modules/credit`, and `apps/api/src/modules/auth/password.ts`
+
+A failed test is not retried. `retry` is `0` in every Vitest config.
+
+## Local runs
+
+1. Start Docker.
+2. From the repo root, run `npm test`.
+3. To run one integration file: `npm exec -w @fsms/api -- vitest run test/totals.test.ts`. Vitest starts the shared containers if they are not already up.
+4. To prove the files do not depend on order, run `npm run test:flaky-check`.
+5. To run mutation testing: `npm run test:mutation`.
+
+`NODE_ENV` must not stay `production` after a production build. Set it back to `test` or unset it before the suite.
+
+On this Windows laptop, Application Control blocks the Argon2 native addon. Run the API suite and the mutation suite in the Linux `node:26-bookworm` image, with the Docker socket mounted, when the host cannot load Argon2.
+
+## CI
+
+The workflow installs, lints, typechecks, runs `npm test`, then runs `npm run test:mutation`. The API Vitest run uses `--sequence.shuffle`. Coverage thresholds fail the job. The mutation score must stay at or above 80%.
+
+`npm run test:mutation` starts Postgres and MinIO once, then runs Stryker. Each mutant reuses that pair.
+
+## Factories and the clock
+
+`apps/api/test/factories.ts` creates a user, a vehicle, a slip, and a credit row. `apps/api/test/clock.ts` freezes `Date` with Vitest fake timers so lock-outs, session expiry, and Johannesburg day boundaries land on an exact instant.
+
+## Surviving mutants
+
+The full mutation run scored 94.71%. A later run of the totals HTTP file scored 96.67% after the vehicle-filter test was added. Every mutant below survived because the changed code still returns the same result. No test can kill an equivalent mutant.
+
+### `packages/shared/src/money.ts`
+
+- Line 25, `cents < 0n` changed to `cents <= 0n`. Zero is its own absolute value, so both branches return `0`.
+- Lines 38, 51, and 53, optional chaining removed from `match.groups`. A successful match always has named groups, and a failed match already stops at `match?.`.
+- Line 39, `||` changed to `&&`, and `whole === undefined` changed to `false`. The pattern only matches when `whole` is present, so a successful match never reaches that check.
+- Line 47, the ten-digit guard removed. Eleven digits before the point already exceed `NUMERIC(12,2)`, and `assertInRange` throws the same overflow error.
+- Line 54, `assertInRange(signed)` removed. Ten digits cannot exceed the maximum, and eleven digits are already rejected by the length guard.
+
+### `apps/api/src/modules/auth/password.ts`
+
+- Line 73, `trim()` removed from each blocklist line. The committed list has no leading or trailing spaces.
+- Line 91, `localPart !== undefined` changed to `true`. `split('@')[0]` always returns a string.
+- Line 97, `/\s+/` changed to `/\s/`. A double space produces an empty part, and an empty part is shorter than the identity limit, so it is ignored.
+
+### `apps/api/src/modules/credit/http.ts`
+
+- Line 20, the date pattern anchors removed. A prefix or suffix makes `Number(...)` into `NaN`, and the calendar check still rejects the date.
+- Line 32, the month check or the day check replaced with `true`. An impossible day rolls into the next month, so the other check still fails.
+- Lines 139 and 213, the `AppError` branch skipped or emptied. The empty branch falls through to `next(error)`, and the app error handler returns the same status, code, and message.
+
+### `apps/api/src/modules/totals/http.ts`
+
+- Lines 102 and 104, `some` changed to `every`. A bad series request produces one issue, so `some` and `every` agree.
+- Line 141, the non-string query check skipped or emptied. An array query still fails the schema and returns 400.
+- Line 133, the vehicle filter dropped. `apps/api/test/totals.test.ts` puts a slip on a second vehicle and expects the filter to hide it. That test kills this mutant.
+
+### `apps/api/src/modules/totals/range.ts`
+
+- Line 1, the date anchors removed. The calendar check rejects the leftover text.
+- Line 24, the month check or the day check replaced with `true`. A rolled date fails the other check.
+- Lines 45 to 47, the missing-part fallback and the optional chaining. `en-GB` always returns weekday, day, and month for a real date, and the weekday part is first.

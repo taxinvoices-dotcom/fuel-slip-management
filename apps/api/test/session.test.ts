@@ -1,9 +1,9 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import express, { type Express } from 'express';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runMigrations } from '../src/db/migrate.ts';
+import { advanceTime, freezeTime, restoreTime } from './clock.ts';
 import {
   createSessionStore,
   destroyAllSessionsForUser,
@@ -30,15 +30,16 @@ const settings: SessionSettings = {
 };
 
 describe('sessions', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeStore: (() => void) | undefined;
   const clock = { now: Date.now() };
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(container.getConnectionUri(), 'up');
+    freezeTime('2026-12-10T08:00:00.000Z');
+    clock.now = Date.now();
+    container = await startPostgres();
     pool = new Pool({ connectionString: container.getConnectionUri() });
     const store = createSessionStore(pool);
     closeStore = () => {
@@ -73,6 +74,7 @@ describe('sessions', () => {
   }, 180_000);
 
   afterAll(async () => {
+    restoreTime();
     closeStore?.();
     await pool.end();
     await container.stop();
@@ -125,7 +127,8 @@ describe('sessions', () => {
   it('rejects an idle staff session and keeps a driver inside twelve hours', async () => {
     const staff = request.agent(app);
     await staff.post('/login/finance');
-    clock.now += 31 * MINUTE;
+    advanceTime(31 * MINUTE);
+    clock.now = Date.now();
     const staffMe = await staff.get('/me');
     expect(staffMe.status).toBe(401);
     expect(staffMe.body.error.code).toBe('SESSION_EXPIRED');
@@ -134,7 +137,8 @@ describe('sessions', () => {
     await driver.post('/login/driver');
     const driverMe = await driver.get('/me');
     expect(driverMe.status).toBe(200);
-    clock.now += 12 * HOUR + 1;
+    advanceTime(12 * HOUR + 1);
+    clock.now = Date.now();
     const driverLater = await driver.get('/me');
     expect(driverLater.status).toBe(401);
   });
@@ -142,13 +146,15 @@ describe('sessions', () => {
   it('rejects a session past the absolute lifetime', async () => {
     const staff = request.agent(app);
     await staff.post('/login/finance');
-    clock.now += 8 * HOUR + MINUTE;
+    advanceTime(8 * HOUR + MINUTE);
+    clock.now = Date.now();
     const staffMe = await staff.get('/me');
     expect(staffMe.status).toBe(401);
 
     const driver = request.agent(app);
     await driver.post('/login/driver');
-    clock.now += 7 * 24 * HOUR + MINUTE;
+    advanceTime(7 * 24 * HOUR + MINUTE);
+    clock.now = Date.now();
     const driverMe = await driver.get('/me');
     expect(driverMe.status).toBe(401);
   });

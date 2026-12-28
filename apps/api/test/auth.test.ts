@@ -1,12 +1,12 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { advanceTime, freezeTime, restoreTime } from './clock.ts';
 import { createApp } from '../src/app.ts';
 import { TEST_APP_ORIGIN, testSecurity } from './app-security.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { findAuditEvents } from '../src/modules/auth/account.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
 import { LOGIN_ATTEMPTS_PER_IP, createAuthRouter } from '../src/modules/auth/routes.ts';
@@ -36,7 +36,7 @@ function errorOf(body: ErrorBody): { code: string; message: string } {
 }
 
 describe('auth routes', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSession: (() => void) | undefined;
@@ -44,9 +44,10 @@ describe('auth routes', () => {
   const clock = { now: Date.now() };
 
   beforeAll(async () => {
+    freezeTime('2026-12-10T08:00:00.000Z');
+    clock.now = Date.now();
     passwordHash = await hashPassword(PASSWORD);
-    container = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(container.getConnectionUri(), 'up');
+    container = await startPostgres();
     pool = new Pool({ connectionString: container.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSession = () => {
@@ -67,6 +68,7 @@ describe('auth routes', () => {
   }, 180_000);
 
   afterAll(async () => {
+    restoreTime();
     closeSession?.();
     await pool.end();
     await container.stop();
@@ -212,7 +214,8 @@ describe('auth routes', () => {
     expect(row.rows[0]?.failed_attempts).toBe(5);
     expect(row.rows[0]?.locked_until).toBeTruthy();
 
-    clock.now += 60_001;
+    advanceTime(60_001);
+    clock.now = Date.now();
     const recovered = await postLogin(email, PASSWORD, ip);
     expect(recovered.status).toBe(200);
     const cleared = await pool.query<{ failed_attempts: number; locked_until: Date | null }>(

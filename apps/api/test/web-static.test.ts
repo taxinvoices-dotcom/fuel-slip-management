@@ -1,11 +1,10 @@
-import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import pino from 'pino';
 import request from 'supertest';
 import { createApp } from '../src/app.ts';

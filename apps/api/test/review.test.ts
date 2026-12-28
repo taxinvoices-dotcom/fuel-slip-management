@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseMoney } from '@fsms/shared';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import ExcelJS from 'exceljs';
 import { Pool } from 'pg';
@@ -8,7 +8,6 @@ import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
 import { createSession, type SessionSettings } from '../src/modules/auth/session.ts';
@@ -35,7 +34,7 @@ const settings: SessionSettings = {
 };
 
 describe('finance slip review', () => {
-  let postgres: StartedPostgreSqlContainer;
+  let postgres: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSessions: (() => void) | undefined;
@@ -77,8 +76,7 @@ describe('finance slip review', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    postgres = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(postgres.getConnectionUri(), 'up');
+    postgres = await startPostgres();
     pool = new Pool({ connectionString: postgres.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSessions = () => {
@@ -393,6 +391,132 @@ describe('finance slip review', () => {
       ]),
     );
     expect(JSON.stringify(history.body)).not.toContain('@example.com');
+  });
+
+  it('rejects a finance search, export, and correction that cannot be read', async () => {
+    const backwards = await request(app)
+      .get('/api/finance/slips')
+      .query({ from: '2026-12-07', to: '2026-12-01' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(backwards.status).toBe(400);
+    const bothAmounts = await request(app)
+      .get('/api/finance/slips')
+      .query({ amountExact: '10.00', amountMin: '1.00' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(bothAmounts.status).toBe(400);
+    const badFuel = await request(app)
+      .get('/api/finance/slips')
+      .query({ fuelType: 'gas' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badFuel.status).toBe(400);
+    const badExport = await request(app)
+      .get('/api/finance/export')
+      .query({ format: 'doc' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badExport.status).toBe(400);
+    const slipId = await insertSlip({ amount: '8.00', at: '2026-06-02T10:00:00.000Z' });
+    const emptyPatch = await request(app)
+      .patch(`/api/finance/slips/${slipId}`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'Need a field', expectedVersion: 1 });
+    expect(emptyPatch.status).toBe(400);
+    const badTime = await request(app)
+      .patch(`/api/finance/slips/${slipId}`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ slipAt: 'yesterday', reason: 'Need a field', expectedVersion: 1 });
+    expect(badTime.status).toBe(400);
+    const missing = await request(app)
+      .get('/api/finance/slips/not-a-uuid')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(missing.status).toBe(404);
+
+    const badDay = await request(app)
+      .get('/api/finance/slips')
+      .query({ from: '2026-02-31' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badDay.status).toBe(400);
+    const badDriver = await request(app)
+      .get('/api/finance/slips')
+      .query({ driverId: 'nope' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badDriver.status).toBe(400);
+    const badStatus = await request(app)
+      .get('/api/finance/slips')
+      .query({ status: 'lost' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badStatus.status).toBe(400);
+    const badVoidFlag = await request(app)
+      .get('/api/finance/slips')
+      .query({ includeVoided: 'yes' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badVoidFlag.status).toBe(400);
+    const badTotalFlag = await request(app)
+      .get('/api/finance/slips')
+      .query({ includeFilteredTotal: 'yes' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badTotalFlag.status).toBe(400);
+    const longNumber = await request(app)
+      .get('/api/finance/slips')
+      .query({ slipNumber: 'x'.repeat(41) })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(longNumber.status).toBe(400);
+    const ranged = await request(app)
+      .get('/api/finance/slips')
+      .query({ amountMin: '1.00', amountMax: '20.00', includeFilteredTotal: 'true' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(ranged.status).toBe(200);
+    const badCursor = await request(app)
+      .get('/api/finance/slips')
+      .query({ cursor: 'not-a-cursor' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badCursor.status).toBe(400);
+
+    const absent = '11111111-1111-4111-8111-111111111111';
+    const missingVoid = await request(app)
+      .post(`/api/finance/slips/${absent}/void`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'No such slip here.', expectedVersion: 1 });
+    expect(missingVoid.status).toBe(404);
+    const staleVoid = await request(app)
+      .post(`/api/finance/slips/${slipId}/void`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'Wrong version for void.', expectedVersion: 9 });
+    expect(staleVoid.status).toBe(409);
+    const firstVoid = await request(app)
+      .post(`/api/finance/slips/${slipId}/void`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'The photo is not a slip.', expectedVersion: 1 });
+    expect(firstVoid.status).toBe(200);
+    const againVoid = await request(app)
+      .post(`/api/finance/slips/${slipId}/void`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'Trying the void again.', expectedVersion: 2 });
+    expect(againVoid.status).toBe(409);
+    const badVoidBody = await request(app)
+      .post(`/api/finance/slips/${slipId}/void`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'no' });
+    expect(badVoidBody.status).toBe(400);
   });
 
   it('refuses every finance slip route to a driver', async () => {

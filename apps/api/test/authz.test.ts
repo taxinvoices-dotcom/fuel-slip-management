@@ -1,4 +1,4 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
@@ -6,7 +6,6 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { TEST_APP_ORIGIN, testSecurity, unusedPhotoStorage } from './app-security.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import {
   listRoutes,
@@ -37,7 +36,7 @@ const settings: SessionSettings = {
 type Agent = ReturnType<typeof request.agent>;
 
 describe('authorisation matrix', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   let app: Express;
   let cacheApp: Express;
@@ -48,8 +47,7 @@ describe('authorisation matrix', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    container = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(container.getConnectionUri(), 'up');
+    container = await startPostgres();
     pool = new Pool({ connectionString: container.getConnectionUri() });
     await pool.query('SELECT 1');
     const sessions = createSession(pool, settings);

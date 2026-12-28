@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { fileURLToPath } from 'node:url';
 
 const childFlag = '--shutdown-child';
@@ -126,14 +125,14 @@ async function assertShutdownOrder(): Promise<void> {
       },
     },
     logger: {
-      info: (object, message) => {
-        messages.push(typeof object === 'string' ? object : (message ?? ''));
+      info: (object: unknown, message?: unknown) => {
+        messages.push(typeof object === 'string' ? object : String(message ?? ''));
       },
-      error: (message) => {
+      error: (message: unknown) => {
         messages.push(typeof message === 'string' ? message : 'error');
       },
-      flush: (callback) => {
-        callback();
+      flush: (callback?: () => void) => {
+        callback?.();
       },
     },
     exit: (code) => {

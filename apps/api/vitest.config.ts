@@ -2,8 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    // WHY: these files start a Postgres container. The Node test runner also scans this
-    // folder, so only these files are handed to Vitest and the container is not started twice.
+    // WHY: every API test that Vitest owns is listed here. Coverage only counts these files,
+    // and a file left out would let a module miss the gate.
     include: [
       'test/schema.test.ts',
       'test/db.test.ts',
@@ -19,9 +19,57 @@ export default defineConfig({
       'test/credit.test.ts',
       'test/review.test.ts',
       'test/audit.test.ts',
+      'test/password.test.ts',
+      'test/factories.test.ts',
+      'test/clock.test.ts',
+      'test/range.test.ts',
+      'test/totals-guards.test.ts',
+      'test/app.test.ts',
+      'test/web-static.test.ts',
+      'test/env.test.ts',
+      'test/capacity.test.ts',
+      'test/metrics.test.ts',
+      'test/shutdown.test.ts',
+      'test/query.test.ts',
+      'test/session-cookie.test.ts',
+      'test/lockout.test.ts',
+      'test/totp-secret.test.ts',
+      'test/authz-policy.test.ts',
+      'test/admin-rules.test.ts',
+      'test/request-log.test.ts',
+      'test/hardening.test.ts',
+      'test/photo.test.ts',
+      'test/mail.test.ts',
+      'test/scale-http.test.ts',
+      'test/coverage-gaps.test.ts',
+      'test/credit-http-errors.test.ts',
+      'test/credit-account.test.ts',
+      'test/credit-guards.test.ts',
+      'test/branch-coverage.test.ts',
+      'test/handler-guards.test.ts',
     ],
+    // WHY: each file copies its own database from one template. Files still run one at a
+    // time because the schema test drops the cluster roles, and a second file must not
+    // copy the template while that drop is in progress.
     fileParallelism: false,
     testTimeout: 180_000,
     hookTimeout: 180_000,
+    // WHY: a failed test is a failure. A retry would hide a race and let CI pass on the second try.
+    retry: 0,
+    globalSetup: ['./test/global-setup.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary'],
+      reportsDirectory: '../../coverage/api',
+      include: ['src/**/*.ts'],
+      exclude: ['src/db/migrations/**', 'src/server.ts', 'src/worker.ts', 'src/**/*.d.ts'],
+      thresholds: {
+        statements: 85,
+        branches: 80,
+        'src/modules/totals/**/*.ts': { lines: 100 },
+        'src/modules/credit/**/*.ts': { lines: 100 },
+        'src/modules/auth/password.ts': { lines: 100 },
+      },
+    },
   },
 });

@@ -1,8 +1,7 @@
-import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { dirname, resolve } from 'node:path';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { fileURLToPath } from 'node:url';
 import type { RequestHandler } from 'express';
 import pino from 'pino';

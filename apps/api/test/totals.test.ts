@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
@@ -7,7 +7,6 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseMoney } from '@fsms/shared';
 import { createApp } from '../src/app.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
 import { createSession, type SessionSettings } from '../src/modules/auth/session.ts';
@@ -50,7 +49,7 @@ const SAMPLES: Sample[] = [
 ];
 
 describe('finance totals', () => {
-  let postgres: StartedPostgreSqlContainer;
+  let postgres: TestPostgres;
   let pool: Pool;
   let mondayApp: Express;
   let sundayApp: Express;
@@ -65,8 +64,7 @@ describe('finance totals', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    postgres = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(postgres.getConnectionUri(), 'up');
+    postgres = await startPostgres();
     pool = new Pool({ connectionString: postgres.getConnectionUri() });
     mondayApp = buildApp(1, (close) => {
       closeMonday = close;
@@ -157,6 +155,36 @@ describe('finance totals', () => {
 
     const petrol = await period(mondayApp, 'month', '2026-12-15', 'none', { fuelType: 'petrol' });
     expect(petrol.body.rows[0].amount).toBe('16.60');
+    const diesel = await period(mondayApp, 'month', '2026-12-15', 'none', { fuelType: 'diesel' });
+    expect(diesel.body.rows[0].amount).toBe('6.20');
+    const otherVehicle = await insertVehicle('CA30002');
+    const otherSlip = await pool.query<{ id: string }>(
+      `INSERT INTO fuel_slips (
+         driver_id, vehicle_id, fuel_type, amount, slip_at, photo_key, photo_checksum,
+         photo_bytes, idempotency_key
+       )
+       VALUES ($1, $2, 'petrol', 9.00, '2025-01-16T10:00:00.000Z', $3, $4, 1200, $5)
+       RETURNING id::text`,
+      [
+        driverA,
+        otherVehicle,
+        `totals/${randomUUID()}.jpg`,
+        (randomUUID() + randomUUID()).replace(/-/g, ''),
+        randomUUID(),
+      ],
+    );
+    const otherSlipId = otherSlip.rows[0]?.id;
+    expect(otherSlipId).toEqual(expect.any(String));
+    try {
+      const filtered = await period(mondayApp, 'day', '2025-01-16', 'none', { vehicleId });
+      expect(filtered.body.rows[0].amount).toBe('0.00');
+      const otherOnly = await period(mondayApp, 'day', '2025-01-16', 'none', {
+        vehicleId: otherVehicle,
+      });
+      expect(otherOnly.body.rows[0].amount).toBe('9.00');
+    } finally {
+      await pool.query(`DELETE FROM fuel_slips WHERE id = $1`, [otherSlipId]);
+    }
 
     const empty = await period(mondayApp, 'day', '2020-01-01', 'none');
     expect(empty.body.rows[0].amount).toBe('0.00');
@@ -209,12 +237,59 @@ describe('finance totals', () => {
     expect(tooLong.status).toBe(400);
     expect(tooLong.body.error.message).toBe('Choose a range of 400 days or fewer.');
 
+    const allowed = await request(mondayApp)
+      .get('/api/finance/totals/series')
+      .query({
+        granularity: 'month',
+        from: '2024-01-01',
+        to: isoDate(Date.UTC(2024, 0, 1) + 399 * 86_400_000),
+      })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.points.length).toBeGreaterThan(0);
+
     const backwards = await request(mondayApp)
       .get('/api/finance/totals/series')
       .query({ granularity: 'day', from: '2026-12-07', to: '2026-12-01' })
       .set('Origin', TEST_APP_ORIGIN)
       .set('Cookie', financeCookie);
     expect(backwards.status).toBe(400);
+    expect(backwards.body.error.message).toBe('The end date is before the start date.');
+    expect(backwards.body.error.code).toBe('VALIDATION');
+
+    const sameDay = await request(mondayApp)
+      .get('/api/finance/totals/series')
+      .query({ granularity: 'day', from: '2026-12-01', to: '2026-12-01' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(sameDay.status).toBe(200);
+    expect(sameDay.body.points).toHaveLength(1);
+
+    const badSeries = await request(mondayApp)
+      .get('/api/finance/totals/series')
+      .query({ granularity: 'year', from: '2026-12-01', to: '2026-12-02' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badSeries.status).toBe(400);
+    expect(badSeries.body.error.code).toBe('VALIDATION');
+    expect(badSeries.body.error.message).toBe('The totals query is not valid.');
+
+    const badDay = await request(mondayApp)
+      .get('/api/finance/totals')
+      .query({ period: 'day', anchor: '2026-02-31' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(badDay.status).toBe(400);
+    expect(badDay.body.error.message).toBe('The totals query is not valid.');
+    expect(badDay.body.error.code).toBe('VALIDATION');
+
+    const repeated = await request(mondayApp)
+      .get('/api/finance/totals')
+      .query({ period: ['day', 'week'], anchor: '2026-12-01' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(repeated.status).toBe(400);
   });
 
   it('adds seven days to the week and fuel groups to the overall total', async () => {
@@ -279,6 +354,125 @@ describe('finance totals', () => {
     expect(seriesSum).toBe(daySum);
   });
 
+  it('returns week and month series and an empty driver group', async () => {
+    const weekSeries = await request(mondayApp)
+      .get('/api/finance/totals/series')
+      .query({ granularity: 'week', from: '2026-11-30', to: '2026-12-06' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(weekSeries.status).toBe(200);
+    expect(weekSeries.body.points.length).toBeGreaterThan(0);
+
+    const monthSeries = await request(mondayApp)
+      .get('/api/finance/totals/series')
+      .query({ granularity: 'month', from: '2026-11-01', to: '2026-12-31' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(monthSeries.status).toBe(200);
+    expect(monthSeries.body.points.length).toBeGreaterThan(0);
+
+    const emptyDrivers = await request(mondayApp)
+      .get('/api/finance/totals')
+      .query({ period: 'day', anchor: '2020-01-02', groupBy: 'driver' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(emptyDrivers.status).toBe(200);
+    expect(emptyDrivers.body.rows).toEqual([]);
+
+    const vehicles = await request(mondayApp)
+      .get('/api/finance/totals')
+      .query({ period: 'month', anchor: '2026-12-15', groupBy: 'vehicle' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(vehicles.status).toBe(200);
+
+    const invalid = await request(mondayApp)
+      .get('/api/finance/totals')
+      .query({ period: 'day', anchor: '2026-02-31' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(invalid.status).toBe(400);
+
+    const repeated = await request(mondayApp)
+      .get('/api/finance/totals/summary')
+      .query('driverId=one&driverId=two')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(repeated.status).toBe(400);
+
+    const blank = await request(mondayApp)
+      .get('/api/finance/totals/summary')
+      .query({ driverId: '', vehicleId: '', fuelType: '' })
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie);
+    expect(blank.status).toBe(200);
+
+    const unassigned = await pool.query<{ id: string }>(
+      `INSERT INTO fuel_slips (
+         driver_id, vehicle_id, fuel_type, amount, slip_at, photo_key, photo_checksum,
+         photo_bytes, idempotency_key, status
+       )
+       VALUES ($1, NULL, 'petrol', 12.00, '2025-01-15T10:00:00.000Z', $2, $3, 1200, $4, 'submitted')
+       RETURNING id::text`,
+      [
+        driverA,
+        `totals/${randomUUID()}.jpg`,
+        (randomUUID() + randomUUID()).replace(/-/g, ''),
+        randomUUID(),
+      ],
+    );
+    const unassignedId = unassigned.rows[0]?.id;
+    expect(unassignedId).toEqual(expect.any(String));
+    try {
+      const grouped = await request(mondayApp)
+        .get('/api/finance/totals')
+        .query({ period: 'day', anchor: '2025-01-15', groupBy: 'vehicle' })
+        .set('Origin', TEST_APP_ORIGIN)
+        .set('Cookie', financeCookie);
+      expect(grouped.status).toBe(200);
+      // WHY: the vehicle query returns a null key when the slip has no vehicle. The group
+      // helper drops that row, and this call is what proves the drop runs.
+      expect(grouped.body.rows).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM fuel_slips WHERE id = $1`, [unassignedId]);
+    }
+  });
+
+  it('lets an admin read totals and groups a day that has slips', async () => {
+    const adminId = await insertUser('Admin Totals', 'admin.totals@example.com', 'admin');
+    const adminCookie = await login(mondayApp, 'admin.totals@example.com', '203.0.113.42');
+    await markMfaVerified(adminId);
+
+    const summary = await request(mondayApp)
+      .get('/api/finance/totals/summary')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie);
+    expect(summary.status).toBe(200);
+
+    const periodResponse = await request(mondayApp)
+      .get('/api/finance/totals')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie)
+      .query({ period: 'day', anchor: '2026-12-01' });
+    expect(periodResponse.status).toBe(200);
+    expect(periodResponse.body.groupBy).toBe('none');
+
+    const series = await request(mondayApp)
+      .get('/api/finance/totals/series')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', adminCookie)
+      .query({ granularity: 'day', from: '2026-12-01', to: '2026-12-01' });
+    expect(series.status).toBe(200);
+
+    const drivers = await period(mondayApp, 'day', '2026-12-01', 'driver');
+    expect(drivers.body.rows.map((item: { label: string }) => item.label)).toEqual(['Driver A']);
+    expect(drivers.body.rows[0].amount).toBe('14.10');
+
+    const vehicles = await period(mondayApp, 'day', '2026-12-01', 'vehicle');
+    expect(vehicles.body.rows.map((item: { label: string }) => item.label)).toEqual(['CA30001']);
+    expect(vehicles.body.rows[0].amount).toBe('14.10');
+  });
+
   it('lists active drivers and vehicles for the finance filters', async () => {
     const response = await request(mondayApp)
       .get('/api/finance/filters')
@@ -326,7 +520,7 @@ describe('finance totals', () => {
   async function insertUser(
     name: string,
     email: string,
-    role: 'driver' | 'finance',
+    role: 'driver' | 'finance' | 'admin',
   ): Promise<string> {
     const result = await pool.query<{ id: string }>(
       `INSERT INTO users (name, email, role, password_hash, is_active, must_change_password)
@@ -412,8 +606,8 @@ describe('finance totals', () => {
     app: Express,
     name: 'day' | 'week' | 'month',
     anchor: string,
-    groupBy: 'none' | 'fuelType',
-    extra: { driverId?: string; fuelType?: Fuel } = {},
+    groupBy: 'none' | 'fuelType' | 'driver' | 'vehicle',
+    extra: { driverId?: string; vehicleId?: string; fuelType?: Fuel } = {},
   ) {
     const response = await request(app)
       .get('/api/finance/totals')

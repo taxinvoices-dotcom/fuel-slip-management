@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startEmptyPostgres, type TestPostgres } from './containers.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../src/db/migrate.ts';
 
@@ -37,16 +37,17 @@ async function expectSqlState(query: Promise<unknown>, code: string): Promise<vo
 }
 
 describe('fuel slip schema', () => {
-  let container: StartedPostgreSqlContainer;
+  let container: TestPostgres;
   let pool: Pool;
   let databaseUrl = '';
 
   beforeAll(async () => {
     // WHY: pg_stat_statements refuses to install unless the server loaded it at start.
-    container = await new PostgreSqlContainer('postgres:16')
-      .withCommand(['postgres', '-c', 'shared_preload_libraries=pg_stat_statements'])
-      .start();
+    container = await startEmptyPostgres();
     databaseUrl = container.getConnectionUri();
+    // WHY: shuffle can run a later test before the up-down-up case. The other cases
+    // need the tables, and that case still migrates down and up on this same database.
+    await runMigrations(databaseUrl, 'up');
     pool = new Pool({ connectionString: databaseUrl });
   });
 

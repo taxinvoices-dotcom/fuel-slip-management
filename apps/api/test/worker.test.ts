@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { withTransaction } from '../src/db/tx.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
@@ -39,7 +38,7 @@ const settings: SessionSettings = {
 const trail: AuditTrail = { ip: '203.0.113.20', userAgent: 'vitest', requestId: 'worker-test' };
 
 describe('notification worker', () => {
-  let postgres: StartedPostgreSqlContainer;
+  let postgres: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSession: (() => void) | undefined;
@@ -50,8 +49,7 @@ describe('notification worker', () => {
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    postgres = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(postgres.getConnectionUri(), 'up');
+    postgres = await startPostgres();
     pool = new Pool({ connectionString: postgres.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSession = () => {

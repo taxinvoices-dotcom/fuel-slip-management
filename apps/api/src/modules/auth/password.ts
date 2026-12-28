@@ -28,7 +28,7 @@ export const PASSWORD_HASH_OPTIONS = {
  * which addresses are registered.
  */
 const DUMMY_PASSWORD_HASH =
-  '$argon2id$v=19$m=19456,t=2,p=1$xy/bhJHBQBX2fJFBr2tnyA$Zg9BFP/RVIsQWOqg3Go4vEti3lbCwWrwTM/ZZZOGwHw';
+  '$argon2id$v=19$m=19456,t=2,p=1$GDPMJ0szDMNvWBH+FvlS4Q$eelYGWj8A8Em3XTQIArZgMdt6J/r0MFjat5SF2fgS8s';
 
 const MIN_PASSWORD_LENGTH = 10;
 const MIN_IDENTITY_PART = 4;

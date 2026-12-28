@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres, type TestPostgres } from './containers.ts';
 import type { Express } from 'express';
 import { Pool } from 'pg';
 import pino from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { runMigrations } from '../src/db/migrate.ts';
 import { mountRoutes } from '../src/mount-routes.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
 import { createSession, type SessionSettings } from '../src/modules/auth/session.ts';
@@ -39,20 +38,20 @@ type Summary = {
 };
 
 describe('engen credit', () => {
-  let postgres: StartedPostgreSqlContainer;
+  let postgres: TestPostgres;
   let pool: Pool;
   let app: Express;
   let closeSessions: (() => void) | undefined;
   let passwordHash = '';
   let driverId = '';
+  let financeId = '';
   let vehicleId = '';
   let financeCookie = '';
   let driverCookie = '';
 
   beforeAll(async () => {
     passwordHash = await hashPassword(PASSWORD);
-    postgres = await new PostgreSqlContainer('postgres:16').start();
-    await runMigrations(postgres.getConnectionUri(), 'up');
+    postgres = await startPostgres();
     pool = new Pool({ connectionString: postgres.getConnectionUri() });
     const sessions = createSession(pool, settings);
     closeSessions = () => {
@@ -68,7 +67,7 @@ describe('engen credit', () => {
       },
     });
     driverId = await insertUser('Driver Credit', 'driver.credit@example.com', 'driver');
-    const financeId = await insertUser('Finance Credit', 'finance.credit@example.com', 'finance');
+    financeId = await insertUser('Finance Credit', 'finance.credit@example.com', 'finance');
     vehicleId = await insertVehicle('CA40001');
     financeCookie = await login('finance.credit@example.com', '203.0.113.50');
     driverCookie = await login('driver.credit@example.com', '203.0.113.51');
@@ -195,20 +194,28 @@ describe('engen credit', () => {
       .set('Cookie', financeCookie)
       .send({ reason: 'Trying the void a second time.' });
     expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('ALREADY_VOIDED');
+    expect(again.body.error.message).toBe('That credit entry is already voided.');
 
     const audit = await pool.query<{
       action: string;
+      actor_id: string;
+      actor_role: string;
+      entity_type: string;
       before: { amount?: string } | null;
       after: { voidedAt: string | null };
       reason: string | null;
     }>(
-      `SELECT action, before, after, reason
+      `SELECT action, actor_id, actor_role, entity_type, before, after, reason
        FROM audit_log
        WHERE entity_id = $1
        ORDER BY id`,
       [later.id],
     );
     expect(audit.rows.map((row) => row.action)).toEqual(['credit_recorded', 'credit_voided']);
+    expect(audit.rows.map((row) => row.entity_type)).toEqual(['engen_credit', 'engen_credit']);
+    expect(audit.rows.every((row) => row.actor_role === 'finance')).toBe(true);
+    expect(audit.rows.every((row) => row.actor_id === financeId)).toBe(true);
     expect(audit.rows[0]?.before).toBeNull();
     expect(audit.rows[0]?.after.voidedAt).toBeNull();
     expect(audit.rows[1]?.before?.amount).toBe('4000.00');
@@ -264,6 +271,8 @@ describe('engen credit', () => {
       .set('Cookie', financeCookie)
       .send({ type: 'top_up', amount: '10.00', effectiveFrom: '2026-12-01', total: '10.00' });
     expect(unknown.status).toBe(400);
+    expect(unknown.body.error.code).toBe('VALIDATION');
+    expect(unknown.body.error.message).toBe('The credit entry is not valid.');
 
     const zero = await request(app)
       .post('/api/finance/credit')
@@ -271,6 +280,16 @@ describe('engen credit', () => {
       .set('Cookie', financeCookie)
       .send({ type: 'top_up', amount: '0.00', effectiveFrom: '2026-12-01' });
     expect(zero.status).toBe(400);
+    expect(zero.body.error.code).toBe('VALIDATION');
+    expect(zero.body.error.message).toBe('A top-up has to be more than zero.');
+
+    const zeroBalance = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '0.00', effectiveFrom: '2026-12-07' });
+    expect(zeroBalance.status).toBe(201);
+    expect(zeroBalance.body.amount).toBe('0.00');
 
     const negative = await request(app)
       .post('/api/finance/credit')
@@ -278,12 +297,133 @@ describe('engen credit', () => {
       .set('Cookie', financeCookie)
       .send({ type: 'balance', amount: '-1.00', effectiveFrom: '2026-12-01' });
     expect(negative.status).toBe(400);
+    expect(negative.body.error.code).toBe('VALIDATION');
+    expect(negative.body.error.message).toBe('A credit amount cannot be negative.');
 
     const hidden = await request(app)
       .get('/api/finance/credit/summary')
       .set('Origin', TEST_APP_ORIGIN)
       .set('Cookie', driverCookie);
     expect(hidden.status).toBe(403);
+  });
+
+  it('rejects an impossible date, a bad amount, and a void that cannot apply', async () => {
+    const badDate = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '10.00', effectiveFrom: '2026-02-31' });
+    expect(badDate.status).toBe(400);
+    expect(badDate.body.error.code).toBe('VALIDATION');
+    expect(badDate.body.error.message).toBe('The credit entry is not valid.');
+
+    const shortDay = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '10.00', effectiveFrom: '2026-12-1' });
+    expect(shortDay.status).toBe(400);
+
+    const prefixed = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '10.00', effectiveFrom: 'x2026-12-01' });
+    expect(prefixed.status).toBe(400);
+
+    const yearZero = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '10.00', effectiveFrom: '0000-01-01' });
+    expect(yearZero.status).toBe(400);
+
+    const notLeap = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '10.00', effectiveFrom: '2026-02-29' });
+    expect(notLeap.status).toBe(400);
+
+    const leap = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '1.00', effectiveFrom: '2024-02-29' });
+    expect(leap.status).toBe(201);
+
+    const badShape = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '10.00', effectiveFrom: '01-12-2026' });
+    expect(badShape.status).toBe(400);
+
+    const badAmount = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'top_up', amount: '10.555', effectiveFrom: '2026-12-01' });
+    expect(badAmount.status).toBe(400);
+    expect(badAmount.body.error.code).toBe('VALIDATION');
+    expect(badAmount.body.error.message).toBe(
+      'Enter the amount in rands and cents, such as 10000.00.',
+    );
+
+    const noted = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({
+        type: 'top_up',
+        amount: '25.00',
+        effectiveFrom: '2026-12-05',
+        note: '  Paid at the depot  ',
+      });
+    expect(noted.status).toBe(201);
+    expect(noted.body.note).toBe('Paid at the depot');
+    expect(noted.body.amount).toBe('25.00');
+
+    const cents = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'top_up', amount: '10.05', effectiveFrom: '2026-12-08' });
+    expect(cents.status).toBe(201);
+    expect(cents.body.amount).toBe('10.05');
+
+    const blankNote = await request(app)
+      .post('/api/finance/credit')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ type: 'balance', amount: '0.00', effectiveFrom: '2026-12-06', note: '' });
+    expect(blankNote.status).toBe(201);
+    expect(blankNote.body.note).toBeNull();
+
+    const badId = await request(app)
+      .post('/api/finance/credit/not-a-uuid/void')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'No such row.' });
+    expect(badId.status).toBe(400);
+    expect(badId.body.error.code).toBe('VALIDATION');
+    expect(badId.body.error.message).toBe('The void request is not valid.');
+
+    const blankReason = await request(app)
+      .post(`/api/finance/credit/${noted.body.id}/void`)
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: '   ' });
+    expect(blankReason.status).toBe(400);
+
+    const missing = await request(app)
+      .post('/api/finance/credit/11111111-1111-4111-8111-111111111111/void')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Cookie', financeCookie)
+      .send({ reason: 'No such row.' });
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('NOT_FOUND');
+    expect(missing.body.error.message).toBe('That credit entry was not found.');
   });
 
   async function insertUser(

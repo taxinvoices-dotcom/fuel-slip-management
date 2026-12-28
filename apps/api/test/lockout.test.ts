@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { assert, describe, it } from './node-compat.ts';
 import { isLoginLocked, toAuthProfile, type AuthUser } from '../src/modules/auth/account.ts';
 import { lockDurationMs, retryAfterSeconds } from '../src/modules/auth/lockout.ts';
 

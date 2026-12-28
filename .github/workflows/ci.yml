@@ -58,10 +58,13 @@ jobs:
 
       - name: Test
         env:
-          # WHY: later integration tests call the database. The password is the public dummy from
+          # WHY: a Node test may still read DATABASE_URL. The password is the public dummy from
           # .env.example, not a production secret, and it exists only for this job.
           DATABASE_URL: postgresql://fsms:fsms_dev_password@localhost:5432/fsms
         run: npm test
+
+      - name: Mutation
+        run: npm run test:mutation
 
       - name: Upload test reports
         if: always()
