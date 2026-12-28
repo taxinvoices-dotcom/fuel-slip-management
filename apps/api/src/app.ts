@@ -364,7 +364,7 @@ export function createApp(deps: AppDeps): Express {
       typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
     deps.logger.error({ requestId, errorName, errorCode }, 'unhandled error');
     deps.captureException?.(error);
-    res.status(500).json(errorBody('INTERNAL', 'Something went wrong', requestId));
+    res.status(500).json(errorBody('INTERNAL', 'Something went wrong. Try again.', requestId));
   };
 
   app.use(handleError);

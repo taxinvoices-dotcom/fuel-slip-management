@@ -145,6 +145,7 @@ export function AdminVehiclesPage() {
   if (list.isPending) {
     return (
       <PageFrame title="Vehicles" className="admin-vehicles-page">
+        <OfflineBanner />
         <Skeleton />
       </PageFrame>
     );
@@ -153,9 +154,10 @@ export function AdminVehiclesPage() {
   if (list.isError) {
     return (
       <PageFrame title="Vehicles" className="admin-vehicles-page">
+        <OfflineBanner />
         <ErrorState
           title="Could not load vehicles"
-          message={list.error instanceof ApiError ? list.error.message : 'Something went wrong'}
+          message={list.error instanceof ApiError ? list.error.message : 'Try again.'}
           onRetry={() => {
             void list.refetch();
           }}

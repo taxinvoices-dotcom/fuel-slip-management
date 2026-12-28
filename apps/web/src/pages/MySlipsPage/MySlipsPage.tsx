@@ -97,11 +97,11 @@ export function MySlipsPage() {
         />
       ) : null}
       {!loading && !error && slips.length === 0 && queued.length === 0 ? (
-        <EmptyState title="No slips yet">Submit a slip and it will show here.</EmptyState>
+        <EmptyState title="No slips yet">Send a slip and it will show here.</EmptyState>
       ) : null}
       {!loading && !error && slips.length === 0 && queued.length === 0 ? (
         <Link className="my-slips-page__submit" to="/submit">
-          Submit a slip
+          Send a slip
         </Link>
       ) : null}
       {slips.length > 0 ? (

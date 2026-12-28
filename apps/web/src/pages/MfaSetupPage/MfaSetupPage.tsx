@@ -5,6 +5,7 @@ import { useAuth } from '../../auth/AuthProvider.tsx';
 import { homeForRole } from '../../auth/paths.ts';
 import { Alert } from '../../components/Alert/Alert.tsx';
 import { Button } from '../../components/Button/Button.tsx';
+import { OfflineBanner } from '../../components/OfflineBanner/OfflineBanner.tsx';
 import { PageFrame } from '../../components/PageFrame/PageFrame.tsx';
 import { Skeleton } from '../../components/Skeleton/Skeleton.tsx';
 import { TextField } from '../../components/TextField/TextField.tsx';
@@ -29,7 +30,11 @@ export function MfaSetupPage() {
         setSecret(setup.secret);
       })
       .catch((caught: unknown) => {
-        setError(caught instanceof ApiError ? caught.message : 'Setup could not start.');
+        setError(
+          caught instanceof ApiError
+            ? caught.message
+            : 'Setup could not start. Refresh the page and try again.',
+        );
       });
   }, []);
 
@@ -43,7 +48,11 @@ export function MfaSetupPage() {
         markMfaVerified();
       })
       .catch((caught: unknown) => {
-        setError(caught instanceof ApiError ? caught.message : 'Code is incorrect');
+        setError(
+          caught instanceof ApiError
+            ? caught.message
+            : 'Code is incorrect. Check the code and try again.',
+        );
       })
       .finally(() => {
         setPending(false);
@@ -53,6 +62,7 @@ export function MfaSetupPage() {
   if (backupCodes) {
     return (
       <PageFrame title="Save your backup codes" className="mfa-setup-page">
+        <OfflineBanner />
         {/* WHY: the server stored only hashes. These ten codes are shown once, and
             Continue stays blocked until the person confirms they saved them. */}
         <p>Store these codes somewhere safe. They will not be shown again.</p>
@@ -93,12 +103,16 @@ export function MfaSetupPage() {
     return error ? (
       <PageFrame title="Set up authenticator" error={error} />
     ) : (
-      <Skeleton label="Preparing authenticator setup" />
+      <PageFrame title="Set up authenticator" className="mfa-setup-page">
+        <OfflineBanner />
+        <Skeleton label="Preparing authenticator setup" />
+      </PageFrame>
     );
   }
 
   return (
     <PageFrame title="Set up authenticator" className="mfa-setup-page">
+      <OfflineBanner />
       <p>Scan this code with an authenticator app, or type the secret if the phone cannot scan.</p>
       {error ? <Alert tone="error">{error}</Alert> : null}
       <img className="mfa-setup-page__qr" src={qrCode} alt="Authenticator QR code" />

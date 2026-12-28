@@ -22,7 +22,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .skeleton__block {
-    animation: skeleton-pulse 1.2s ease-in-out infinite;
+    animation: skeleton-pulse 200ms ease-in-out infinite;
   }
 }
 

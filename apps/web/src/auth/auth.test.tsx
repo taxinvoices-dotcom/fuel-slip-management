@@ -156,7 +156,7 @@ describe('session and lock messages', () => {
           {
             error: {
               code: 'INVALID_CREDENTIALS',
-              message: 'Email or password is incorrect',
+              message: 'Email or password is incorrect. Check both and try again.',
               requestId: 'r2',
             },
           },
@@ -170,7 +170,9 @@ describe('session and lock messages', () => {
     });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByText('Email or password is incorrect')).toBeTruthy();
+    expect(
+      await screen.findByText('Email or password is incorrect. Check both and try again.'),
+    ).toBeTruthy();
   });
 
   it('shows the lock message with minutes remaining', async () => {
@@ -189,7 +191,7 @@ describe('session and lock messages', () => {
           {
             error: {
               code: 'INVALID_CREDENTIALS',
-              message: 'Email or password is incorrect',
+              message: 'Email or password is incorrect. Check both and try again.',
               requestId: 'r2',
             },
           },
@@ -243,7 +245,7 @@ describe('session and lock messages', () => {
       '/submit',
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Load slips' }));
-    expect(await screen.findByText('Your session ended, please sign in again')).toBeTruthy();
+    expect(await screen.findByText('Your session ended. Sign in again.')).toBeTruthy();
   });
 });
 

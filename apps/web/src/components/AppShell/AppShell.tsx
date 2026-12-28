@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useLocation } from 'react-router';
 import { IdleWarning } from '../../auth/IdleWarning.tsx';
 import { SessionEndedRedirect } from '../../auth/SessionEndedRedirect.tsx';
 import { useAuth } from '../../auth/AuthProvider.tsx';
@@ -19,7 +19,7 @@ const PendingQueue = lazy(() =>
 function linksFor(role: 'driver' | 'finance' | 'admin' | undefined) {
   if (role === 'driver') {
     return [
-      ['/submit', 'Submit'],
+      ['/submit', 'Send slip'],
       ['/my-slips', 'My slips'],
     ] as const;
   }
@@ -38,6 +38,45 @@ function linksFor(role: 'driver' | 'finance' | 'admin' | undefined) {
     ] as const;
   }
   return [['/login', 'Sign in']] as const;
+}
+
+/**
+ * WHY: a route change leaves keyboard focus on the old link. Moving it to the new
+ * heading tells a screen reader which screen opened. The heading can arrive after
+ * the lazy page loads, so this waits for it instead of focusing an empty main.
+ */
+function FocusHeading() {
+  const location = useLocation();
+
+  useEffect(() => {
+    const main = document.getElementById('main');
+    if (!main) {
+      return;
+    }
+    const focusHeading = () => {
+      const heading = main.querySelector('h1');
+      if (!(heading instanceof HTMLElement)) {
+        return false;
+      }
+      heading.tabIndex = -1;
+      heading.focus();
+      return true;
+    };
+    if (focusHeading()) {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      if (focusHeading()) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(main, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+    };
+  }, [location.pathname]);
+
+  return null;
 }
 
 export function AppShell() {
@@ -60,6 +99,10 @@ export function AppShell() {
     <>
       <SessionEndedRedirect />
       <IdleWarning />
+      <FocusHeading />
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <nav className="app-nav" aria-label="Pages">
         {links.map(([to, label]) => (
           <NavLink key={to} to={to} className="app-nav__link">
@@ -83,7 +126,7 @@ export function AppShell() {
           </Button>
         ) : null}
       </nav>
-      <main>
+      <main id="main">
         <Outlet />
       </main>
     </>

@@ -52,19 +52,32 @@ describe('submit page', () => {
     await choosePhoto();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByLabelText('Amount')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send slip' }));
     expect(await screen.findByText('Enter the amount in rand, for example 850.50')).toBeTruthy();
   });
 
-  it('shows the sent screen after a successful upload', async () => {
+  it('shows the five help steps on the send screen', async () => {
+    render(<SubmitPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    expect(screen.getByText('Take a photo of the slip.')).toBeTruthy();
+    expect(screen.getByText('Tap Next.')).toBeTruthy();
+    expect(screen.getByText('Type the amount in rand.')).toBeTruthy();
+    expect(screen.getByText('Choose petrol or diesel.')).toBeTruthy();
+    expect(screen.getByText('Tap Send slip.')).toBeTruthy();
+  });
+
+  it('keeps the Sent confirmation until Dismiss is tapped', async () => {
     setSlipUploaderForTests(async () => ({ kind: 'sent' }));
     render(<SubmitPage />);
     await choosePhoto();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(await screen.findByLabelText('Amount'), { target: { value: '850.50' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Diesel' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByRole('heading', { name: 'Slip sent' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send slip' }));
+    expect(await screen.findByRole('heading', { name: 'Sent' })).toBeTruthy();
+    expect(screen.getByText('Sent. The slip was saved.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByRole('heading', { name: 'Send a slip' })).toBeTruthy();
   });
 
   it('keeps the slip on the phone when the upload must wait', async () => {
@@ -74,7 +87,7 @@ describe('submit page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(await screen.findByLabelText('Amount'), { target: { value: '850.50' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Petrol' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send slip' }));
     expect(
       await screen.findByText('Saved on your phone. It will send when you have signal.'),
     ).toBeTruthy();
@@ -97,13 +110,13 @@ describe('submit page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(await screen.findByLabelText('Amount'), { target: { value: '850.50' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Diesel' }));
-    const send = screen.getByRole('button', { name: 'Send' });
+    const send = screen.getByRole('button', { name: 'Send slip' });
     fireEvent.click(send);
     fireEvent.click(send);
     await waitFor(() => {
       expect(calls).toBe(1);
     });
     release?.();
-    expect(await screen.findByRole('heading', { name: 'Slip sent' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Sent' })).toBeTruthy();
   });
 });

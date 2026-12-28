@@ -5,7 +5,7 @@ import type { AuditAction } from '../audit/actions.ts';
 import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { lockDurationMs } from './lockout.ts';
 
-export const INVALID_LOGIN_MESSAGE = 'Email or password is incorrect';
+export const INVALID_LOGIN_MESSAGE = 'Email or password is incorrect. Check both and try again.';
 
 export type AuthProfile = {
   id: string;

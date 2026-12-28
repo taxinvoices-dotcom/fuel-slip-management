@@ -99,6 +99,7 @@ export function AdminAuditPage() {
   if (list.isPending || people.isPending) {
     return (
       <PageFrame title="Audit log" className="admin-audit-page">
+        <OfflineBanner />
         <Skeleton />
       </PageFrame>
     );
@@ -107,9 +108,10 @@ export function AdminAuditPage() {
   if (list.isError) {
     return (
       <PageFrame title="Audit log" className="admin-audit-page">
+        <OfflineBanner />
         <ErrorState
           title="Could not load the audit log"
-          message={list.error instanceof ApiError ? list.error.message : 'Something went wrong'}
+          message={list.error instanceof ApiError ? list.error.message : 'Try again.'}
           onRetry={() => {
             void list.refetch();
           }}

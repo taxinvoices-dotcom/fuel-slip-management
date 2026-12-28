@@ -173,7 +173,7 @@ export function FinanceSlipsPage() {
               apply({ ...draft, from: today, to: today });
             }}
           >
-            Today
+            Show today
           </Button>
           <Button
             type="button"
@@ -183,7 +183,7 @@ export function FinanceSlipsPage() {
               apply({ ...draft, from: week.from, to: week.to });
             }}
           >
-            This week
+            Show this week
           </Button>
           <Button
             type="button"
@@ -193,7 +193,7 @@ export function FinanceSlipsPage() {
               apply({ ...draft, from: month.from, to: month.to });
             }}
           >
-            This month
+            Show this month
           </Button>
         </div>
         <TextField
