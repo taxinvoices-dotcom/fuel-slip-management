@@ -4,15 +4,16 @@ This note says how to run each test type on a laptop and in CI.
 
 ## What runs where
 
-| Suite            | Command                                 | What it covers                                  |
-| ---------------- | --------------------------------------- | ----------------------------------------------- |
-| All workspaces   | `npm test`                              | Shared, web, and API tests, with coverage gates |
-| Shared           | `npm test -w @fsms/shared`              | Money helper and request schemas                |
-| Web              | `npm test -w @fsms/web`                 | Page and helper tests in jsdom                  |
-| API              | `npm test -w @fsms/api`                 | Seed and explain checks, then the Vitest suite  |
-| Integration only | `npm run test:integration -w @fsms/api` | Vitest files that use Postgres and MinIO        |
-| Flaky check      | `npm run test:flaky-check`              | The integration suite five times, shuffled      |
-| Mutation         | `npm run test:mutation`                 | Stryker on money, totals, credit, and password  |
+| Suite            | Command                                                | What it covers                                                                                   |
+| ---------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| All workspaces   | `npm test`                                             | Shared, web, and API tests, with coverage gates                                                  |
+| Shared           | `npm test -w @fsms/shared`                             | Money helper and request schemas                                                                 |
+| Web              | `npm test -w @fsms/web`                                | Page and helper tests in jsdom                                                                   |
+| API              | `npm test -w @fsms/api`                                | Seed and explain checks, then the Vitest suite                                                   |
+| Integration only | `npm run test:integration -w @fsms/api`                | Vitest files that use Postgres and MinIO                                                         |
+| Flaky check      | `npm run test:flaky-check`                             | The integration suite five times, shuffled                                                       |
+| Mutation         | `npm run test:mutation`                                | Stryker on money, totals, credit, and password                                                   |
+| Correctness      | `npm exec -w @fsms/api -- vitest run test/correctness` | 10,000-slip reconciliation, money properties, credit examples, time zones, and rejected rounding |
 
 Docker must be running for the API integration tests. The suite starts PostgreSQL 16 and MinIO once, then copies a migrated template database for each test file.
 
@@ -33,6 +34,7 @@ A failed test is not retried. `retry` is `0` in every Vitest config.
 3. To run one integration file: `npm exec -w @fsms/api -- vitest run test/totals.test.ts`. Vitest starts the shared containers if they are not already up.
 4. To prove the files do not depend on order, run `npm run test:flaky-check`.
 5. To run mutation testing: `npm run test:mutation`.
+6. To run the correctness suite: `npm exec -w @fsms/api -- vitest run test/correctness`. The reconciliation prints `slips=10000 filters=200 differences=0`.
 
 `NODE_ENV` must not stay `production` after a production build. Set it back to `test` or unset it before the suite.
 

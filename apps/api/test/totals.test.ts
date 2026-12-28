@@ -430,9 +430,16 @@ describe('finance totals', () => {
         .set('Origin', TEST_APP_ORIGIN)
         .set('Cookie', financeCookie);
       expect(grouped.status).toBe(200);
-      // WHY: the vehicle query returns a null key when the slip has no vehicle. The group
-      // helper drops that row, and this call is what proves the drop runs.
-      expect(grouped.body.rows).toEqual([]);
+      // WHY: a slip with no vehicle is still spend. The vehicle group keeps that amount
+      // under the unassigned key, so the groups still add up to the day total.
+      expect(grouped.body.rows).toEqual([
+        expect.objectContaining({
+          key: 'unassigned',
+          label: 'unassigned',
+          amount: '12.00',
+          count: 1,
+        }),
+      ]);
     } finally {
       await pool.query(`DELETE FROM fuel_slips WHERE id = $1`, [unassignedId]);
     }
