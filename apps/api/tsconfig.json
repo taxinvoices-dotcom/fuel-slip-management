@@ -57,6 +57,7 @@
     "test/credit-guards.test.ts",
     "test/branch-coverage.test.ts",
     "test/handler-guards.test.ts",
+    "test/correctness/**/*.ts",
     "test/seed.test.ts",
     "vitest.config.ts",
     "vitest.mutation.config.ts"

@@ -344,7 +344,7 @@ export function periodSql(groupBy: PeriodTotals['groupBy']): string {
     -- fuel_slips_totals_idx supplies vehicle_id as an included column on the date range.
     -- A slip with no vehicle is still money, so those rows group as unassigned rather than vanish.
     SELECT
-      vehicles.id::text AS key,
+      COALESCE(vehicles.id::text, 'unassigned') AS key,
       COALESCE(vehicles.registration, 'unassigned') AS label,
       bounds.range_from::text AS from_date,
       (bounds.range_to - 1)::text AS to_date,

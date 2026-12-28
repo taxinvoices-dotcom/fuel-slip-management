@@ -47,6 +47,7 @@ export default defineConfig({
       'test/credit-guards.test.ts',
       'test/branch-coverage.test.ts',
       'test/handler-guards.test.ts',
+      'test/correctness/*.spec.ts',
     ],
     // WHY: each file copies its own database from one template. Files still run one at a
     // time because the schema test drops the cluster roles, and a second file must not
