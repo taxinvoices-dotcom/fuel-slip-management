@@ -14,7 +14,7 @@ export function PageFrame({ title, empty, error, className, children }: PageFram
   const sectionClass = className ? `page-frame ${className}` : 'page-frame';
   return (
     <section className={sectionClass}>
-      <h1>{title}</h1>
+      <h1 tabIndex={-1}>{title}</h1>
       {children}
       <ScreenStatus empty={empty} error={error} />
     </section>

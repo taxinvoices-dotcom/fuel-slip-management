@@ -166,7 +166,7 @@ describe('auth routes', () => {
     expect(unknown.status).toBe(401);
     expect(errorOf(wrong.body as ErrorBody)).toEqual({
       code: 'INVALID_CREDENTIALS',
-      message: 'Email or password is incorrect',
+      message: 'Email or password is incorrect. Check both and try again.',
     });
     expect(errorOf(unknown.body as ErrorBody)).toEqual(errorOf(wrong.body as ErrorBody));
     expect(unknownMs).toBeGreaterThan(wrongMs * 0.33);
@@ -200,7 +200,9 @@ describe('auth routes', () => {
     }
     const locked = await postLogin(email, WRONG_PASSWORD, ip);
     expect(locked.status).toBe(429);
-    expect(locked.body.error.message).toBe('Email or password is incorrect');
+    expect(locked.body.error.message).toBe(
+      'Email or password is incorrect. Check both and try again.',
+    );
     expect(Number(locked.headers['retry-after'])).toBe(60);
 
     const row = await pool.query<{ failed_attempts: number; locked_until: Date | null }>(
@@ -258,7 +260,7 @@ describe('auth routes', () => {
     expect(response.status).toBe(401);
     expect(response.body.error).toMatchObject({
       code: 'INVALID_CREDENTIALS',
-      message: 'Email or password is incorrect',
+      message: 'Email or password is incorrect. Check both and try again.',
     });
   });
 

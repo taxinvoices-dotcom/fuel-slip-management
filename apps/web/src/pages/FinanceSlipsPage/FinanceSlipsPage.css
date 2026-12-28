@@ -13,7 +13,14 @@
 
 .finance-slips-page__quick,
 .finance-slips-page__exports {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 480px) {
+  .finance-slips-page__quick,
+  .finance-slips-page__exports {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .finance-slips-page__filter {

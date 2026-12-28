@@ -5,7 +5,9 @@ import { loginRequest, fetchMfaVerified } from '../../auth/api.ts';
 import { afterAuthPath, lockMessage, safeNextPath } from '../../auth/paths.ts';
 import { Alert } from '../../components/Alert/Alert.tsx';
 import { Button } from '../../components/Button/Button.tsx';
+import { OfflineBanner } from '../../components/OfflineBanner/OfflineBanner.tsx';
 import { PageFrame } from '../../components/PageFrame/PageFrame.tsx';
+import { Skeleton } from '../../components/Skeleton/Skeleton.tsx';
 import { TextField } from '../../components/TextField/TextField.tsx';
 import { ApiError } from '../../lib/api.ts';
 import './LoginPage.css';
@@ -26,7 +28,15 @@ export function LoginPage() {
   const [lock, setLock] = useState<string | undefined>();
   const [pending, setPending] = useState(false);
 
-  if (!loading && user) {
+  if (loading) {
+    return (
+      <PageFrame title="Sign in" className="login-page">
+        <Skeleton label="Checking sign in" />
+      </PageFrame>
+    );
+  }
+
+  if (user) {
     return <Navigate to={afterAuthPath(user, mfaVerified, next)} replace />;
   }
 
@@ -48,7 +58,9 @@ export function LoginPage() {
           return;
         }
         const message =
-          caught instanceof ApiError ? caught.message : 'Email or password is incorrect';
+          caught instanceof ApiError
+            ? caught.message
+            : 'Email or password is incorrect. Check both and try again.';
         setError(message);
       })
       .finally(() => {
@@ -58,7 +70,8 @@ export function LoginPage() {
 
   return (
     <PageFrame title="Sign in" className="login-page">
-      {sessionEnded ? <Alert tone="info">Your session ended, please sign in again</Alert> : null}
+      <OfflineBanner />
+      {sessionEnded ? <Alert tone="info">Your session ended. Sign in again.</Alert> : null}
       {lock ? <Alert tone="error">{lock}</Alert> : null}
       {error ? <Alert tone="error">{error}</Alert> : null}
       <form className="login-form" onSubmit={onSubmit}>

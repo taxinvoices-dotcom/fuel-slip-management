@@ -22,7 +22,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .spinner__ring {
-    animation: spinner-turn 0.8s linear infinite;
+    animation: spinner-turn 200ms linear infinite;
   }
 }
 

@@ -115,7 +115,7 @@ export function DevComponentsPage() {
         </div>
         <Spinner />
         <Skeleton />
-        <EmptyState title="No slips yet">Submit a slip to see it here.</EmptyState>
+        <EmptyState title="No slips yet">Send a slip to see it here.</EmptyState>
         <ErrorState
           title="Could not load slips"
           message="Check the signal and try again."

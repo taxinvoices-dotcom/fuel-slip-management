@@ -5,6 +5,7 @@ import { useAuth } from '../../auth/AuthProvider.tsx';
 import { afterAuthPath, safeNextPath } from '../../auth/paths.ts';
 import { Alert } from '../../components/Alert/Alert.tsx';
 import { Button } from '../../components/Button/Button.tsx';
+import { OfflineBanner } from '../../components/OfflineBanner/OfflineBanner.tsx';
 import { PageFrame } from '../../components/PageFrame/PageFrame.tsx';
 import { TextField } from '../../components/TextField/TextField.tsx';
 import { ApiError } from '../../lib/api.ts';
@@ -37,7 +38,11 @@ export function MfaChallengePage() {
         }
       })
       .catch((caught: unknown) => {
-        setError(caught instanceof ApiError ? caught.message : 'Code is incorrect');
+        setError(
+          caught instanceof ApiError
+            ? caught.message
+            : 'Code is incorrect. Check the code and try again.',
+        );
       })
       .finally(() => {
         setPending(false);
@@ -46,6 +51,7 @@ export function MfaChallengePage() {
 
   return (
     <PageFrame title="Enter authenticator code" className="mfa-challenge-page">
+      <OfflineBanner />
       {error ? <Alert tone="error">{error}</Alert> : null}
       <form className="mfa-challenge-form" onSubmit={onSubmit}>
         {useBackup ? (

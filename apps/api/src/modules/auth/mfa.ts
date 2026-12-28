@@ -26,7 +26,7 @@ const ISSUER = 'Fuel Slips';
 const BACKUP_CODE_COUNT = 10;
 const BACKUP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const STEP_WINDOW_SECONDS = 30;
-const CODE_MESSAGE = 'Code is incorrect';
+const CODE_MESSAGE = 'Code is incorrect. Check the code and try again.';
 
 export const MFA_CHALLENGE_LIMIT = 5;
 export const MFA_CHALLENGE_WINDOW_MS = 5 * 60 * 1000;

@@ -57,6 +57,7 @@ export function SubmitPage() {
   const [sendError, setSendError] = useState<string | undefined>();
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
   const sendingLock = useRef(false);
   const previewUrlRef = useRef<string | undefined>(undefined);
 
@@ -184,7 +185,7 @@ export function SubmitPage() {
         return;
       }
       if (leftover.state === 'failed') {
-        setSendError(leftover.lastError ?? 'Could not send this slip.');
+        setSendError(leftover.lastError ?? 'Could not send this slip. Try again.');
         sendingLock.current = false;
         setSending(false);
         return;
@@ -228,11 +229,11 @@ export function SubmitPage() {
 
   if (step === 'sent') {
     return (
-      <PageFrame title="Slip sent" className="submit-page">
+      <PageFrame title="Sent" className="submit-page">
         <OfflineBanner />
-        <Alert tone="info">The slip was sent.</Alert>
+        <Alert tone="info">Sent. The slip was saved.</Alert>
         <Button type="button" variant="primary" onClick={startAnother}>
-          Submit another slip
+          Dismiss
         </Button>
       </PageFrame>
     );
@@ -244,7 +245,7 @@ export function SubmitPage() {
         <OfflineBanner />
         <Alert tone="info">Saved on your phone. It will send when you have signal.</Alert>
         <Button type="button" variant="primary" onClick={startAnother}>
-          Submit another slip
+          Dismiss
         </Button>
       </PageFrame>
     );
@@ -252,8 +253,9 @@ export function SubmitPage() {
 
   if (step === 'photo') {
     return (
-      <PageFrame title="Submit a slip" className="submit-page">
+      <PageFrame title="Send a slip" className="submit-page">
         <OfflineBanner />
+        <SubmitHelp open={helpOpen} onToggle={() => setHelpOpen((current) => !current)} />
         {photoError ? <Alert tone="error">{photoError}</Alert> : null}
         {compressing ? <Alert tone="info">Preparing the photo.</Alert> : null}
         {previewUrl ? (
@@ -305,6 +307,7 @@ export function SubmitPage() {
   return (
     <PageFrame title="Slip details" className="submit-page">
       <OfflineBanner />
+      <SubmitHelp open={helpOpen} onToggle={() => setHelpOpen((current) => !current)} />
       {sendError ? <Alert tone="error">{sendError}</Alert> : null}
       {vehicleError ? <Alert tone="error">{vehicleError}</Alert> : null}
       {vehiclesLoading ? <Alert tone="info">Loading vehicles.</Alert> : null}
@@ -380,10 +383,33 @@ export function SubmitPage() {
           />
         </details>
         <Button type="submit" variant="primary" loading={sending}>
-          Send
+          Send slip
         </Button>
       </form>
     </PageFrame>
+  );
+}
+
+/**
+ * WHY: a driver at the pump may not remember the order. Five short lines stay on
+ * the send screen, and the Help control keeps them closed until they are needed.
+ */
+function SubmitHelp({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <div className="submit-page__help">
+      <button type="button" className="submit-page__help-link" onClick={onToggle}>
+        Help
+      </button>
+      {open ? (
+        <ol>
+          <li>Take a photo of the slip.</li>
+          <li>Tap Next.</li>
+          <li>Type the amount in rand.</li>
+          <li>Choose petrol or diesel.</li>
+          <li>Tap Send slip.</li>
+        </ol>
+      ) : null}
+    </div>
   );
 }
 

@@ -70,7 +70,14 @@ export function toApiError(status: number, body: unknown, retryAfter?: number): 
       return new ApiError(status, error.code, error.message, error.requestId, retryAfter, body);
     }
   }
-  return new ApiError(status, 'INTERNAL', 'Something went wrong', 'unknown', retryAfter, body);
+  return new ApiError(
+    status,
+    'INTERNAL',
+    'Something went wrong. Try again.',
+    'unknown',
+    retryAfter,
+    body,
+  );
 }
 
 /**

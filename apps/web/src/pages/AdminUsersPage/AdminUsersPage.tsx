@@ -207,6 +207,7 @@ export function AdminUsersPage() {
   if (list.isPending || directory.isPending) {
     return (
       <PageFrame title="Users" className="admin-users-page">
+        <OfflineBanner />
         <Skeleton />
       </PageFrame>
     );
@@ -215,9 +216,10 @@ export function AdminUsersPage() {
   if (list.isError) {
     return (
       <PageFrame title="Users" className="admin-users-page">
+        <OfflineBanner />
         <ErrorState
           title="Could not load users"
-          message={list.error instanceof ApiError ? list.error.message : 'Something went wrong'}
+          message={list.error instanceof ApiError ? list.error.message : 'Try again.'}
           onRetry={() => {
             void list.refetch();
           }}
