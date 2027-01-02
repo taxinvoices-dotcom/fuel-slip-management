@@ -285,6 +285,13 @@ jobs:
           FSMS_SKIP_DOTENV: '1'
         run: npm run load:setup
 
+      # WHY: grafana/k6 runs as the image user k6. Checkout owns tests/load/results as the
+      # runner, and a directory mode of 755 lets that user read the folder and not write it.
+      # --summary-export then fails without changing the exit code, and --console-output
+      # exits 255 before the upload script starts.
+      - name: Allow k6 to write results
+        run: chmod -R a+rwX tests/load/results
+
       - name: Read smoke
         run: |
           docker run --rm --network host \

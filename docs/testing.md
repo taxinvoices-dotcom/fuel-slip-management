@@ -82,7 +82,7 @@ Write the UTC start time to `tests/load/results/started-at.txt` before the uploa
 
 The load overlay raises login, API, and upload ceilings because every virtual user signs in from one address. It also points the API at database `fsms` and starts two API workers with 30 database connections each. Stop the browser-journey API first if port 3000 is already taken. The scripts refuse a URL that contains `prod` or `production`.
 
-Pull requests run the `load-smoke` job. The full staging run is the `Load` workflow, started by hand, against `LOAD_BASE_URL`. That workflow also needs `LOAD_ORIGIN`, `LOAD_PASSWORD`, `LOAD_FINANCE_ACCOUNTS_JSON`, `LOAD_DRIVER_EMAILS_JSON`, and `LOAD_AMOUNTS_JSON`.
+Pull requests run the `load-smoke` job. The full staging run is the `Load` workflow, started by hand, against `LOAD_BASE_URL`. That workflow also needs `LOAD_ORIGIN`, `LOAD_PASSWORD`, `LOAD_FINANCE_ACCOUNTS_JSON`, `LOAD_DRIVER_EMAILS_JSON`, and `LOAD_AMOUNTS_JSON`. Both workflows run `chmod -R a+rwX tests/load/results` before k6, because the Grafana image runs as user `k6` and cannot write a runner-owned directory with mode 755.
 
 ## Factories and the clock
 

@@ -58,6 +58,9 @@ jobs:
           printf '%s\n' "$LOAD_DRIVER_EMAILS_JSON" > tests/load/.generated/driver-emails.json
           printf '%s\n' "$LOAD_AMOUNTS_JSON" > tests/load/.generated/amounts.json
           npx tsx scripts/write-load-photo.ts
+          # WHY: grafana/k6 runs as the image user k6. The runner owns tests/load/results,
+          # and mode 755 stops that user from writing the summary and the console log.
+          chmod -R a+rwX tests/load/results
 
       - name: Run k6
         env:

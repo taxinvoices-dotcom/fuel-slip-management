@@ -81,6 +81,21 @@ describe('load vacuum', () => {
   });
 });
 
+describe('k6 result writes', () => {
+  it('opens the results directory to the k6 image user before k6 starts', async () => {
+    const { readFileSync } = await import('node:fs');
+    const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const load = readFileSync(new URL('../.github/workflows/load.yml', import.meta.url), 'utf8');
+    const chmod = 'chmod -R a+rwX tests/load/results';
+    // WHY: grafana/k6 runs as user k6. A runner-owned directory with mode 755 makes
+    // --console-output exit 255, and the upload smoke never starts.
+    assert.equal(ci.includes(chmod), true);
+    assert.equal(load.includes(chmod), true);
+    assert.equal(ci.indexOf(chmod) < ci.indexOf('grafana/k6:0.57.0'), true);
+    assert.equal(load.indexOf(chmod) < load.indexOf('grafana/k6:0.57.0'), true);
+  });
+});
+
 describe('load totp', () => {
   it('matches the RFC 6238 SHA-1 test vector truncated to 6 digits', () => {
     // WHY: the RFC secret is the ASCII string 12345678901234567890, written here as base32.
