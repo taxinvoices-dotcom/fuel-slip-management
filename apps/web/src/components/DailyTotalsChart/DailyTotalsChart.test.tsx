@@ -20,4 +20,18 @@ describe('daily totals chart', () => {
     expect(screen.getByText('23 Dec 2026: R 12 965.50')).toBeTruthy();
     expect(screen.getByRole('table', { name: 'Daily totals' })).toBeTruthy();
   });
+
+  it('keeps each bar as a button inside the chart group', () => {
+    render(
+      <DailyTotalsChart
+        points={[
+          { start: '2026-12-22', amount: '100.00' },
+          { start: '2026-12-23', amount: '12965.50' },
+        ]}
+      />,
+    );
+    const chart = screen.getByRole('group', { name: 'Bar chart of daily fuel totals' });
+    expect(chart.querySelectorAll('[role="button"]')).toHaveLength(2);
+    expect(screen.queryByRole('img', { name: 'Bar chart of daily fuel totals' })).toBeNull();
+  });
 });

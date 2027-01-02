@@ -33,6 +33,11 @@ describe('parseEnv', () => {
     assert.equal(config.session.driverIdleMs, 12 * 60 * 60 * 1000);
     assert.equal(config.session.staffIdleMs, 30 * 60 * 1000);
     assert.equal(config.session.staffAbsoluteMs, 8 * 60 * 60 * 1000);
+    assert.equal(config.s3.publicEndpoint, 'http://localhost:9000');
+    assert.equal(
+      parseEnv({ ...validEnv, S3_PUBLIC_ENDPOINT: 'http://127.0.0.1:9000' }).s3.publicEndpoint,
+      'http://127.0.0.1:9000',
+    );
     assert.equal(Buffer.from(config.totpEncryptionKey, 'base64').length, 32);
     const production = parseEnv({ ...validEnv, NODE_ENV: 'production' });
     assert.equal(production.session.cookieName, '__Host-fsid');

@@ -22,3 +22,11 @@ export function AppProviders({ children }: { children: ReactNode }) {
     </QueryClientProvider>
   );
 }
+
+/**
+ * WHY: the query client lives for the page. A test that signs in after a signed-out
+ * case would otherwise reuse the cached empty profile and never ask /api/auth/me again.
+ */
+export function resetAppQueryClientForTests(): void {
+  queryClient.clear();
+}

@@ -35,6 +35,15 @@ export function setApiErrorListener(listener: ApiErrorListener | undefined): voi
   apiErrorListener = listener;
 }
 
+/**
+ * WHY: the slip upload uses XMLHttpRequest so the phone can show progress. That path
+ * never passes through apiRequest, and a 401 there would otherwise leave the driver
+ * on the form after the session ended.
+ */
+export function notifyApiError(error: ApiError, path: string): void {
+  apiErrorListener?.(error, path);
+}
+
 function retryAfterSeconds(response: Response): number | undefined {
   const raw = response.headers.get('Retry-After');
   if (raw === null || raw === '') {

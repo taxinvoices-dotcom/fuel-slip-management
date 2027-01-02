@@ -46,6 +46,18 @@ export type AuthRouterDeps = {
   now?: () => Date;
 };
 
+function loginAttemptsFromEnv(): number {
+  const raw = process.env.API_LOGIN_ATTEMPTS_PER_IP;
+  if (raw === undefined || raw.length === 0) {
+    return LOGIN_ATTEMPTS_PER_IP;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 1_000_000) {
+    return LOGIN_ATTEMPTS_PER_IP;
+  }
+  return value;
+}
+
 function sendInvalid(res: Response, status: 401 | 429, retryAfter?: number): void {
   if (retryAfter !== undefined) {
     res.set('Retry-After', String(retryAfter));
@@ -64,7 +76,9 @@ function sendInvalid(res: Response, status: 401 | 429, retryAfter?: number): voi
 function loginRateLimit(): RequestHandler {
   return rateLimit({
     windowMs: LOGIN_WINDOW_MS,
-    limit: LOGIN_ATTEMPTS_PER_IP,
+    // WHY: the browser suite signs in once per test from one address. The built-in twenty
+    // would answer 429 and hide a real failure. An unset or unusable value keeps twenty.
+    limit: loginAttemptsFromEnv(),
     standardHeaders: true,
     legacyHeaders: false,
     validate: { trustProxy: false, xForwardedForHeader: false },

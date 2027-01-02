@@ -3,6 +3,16 @@
   gap: var(--space-3);
 }
 
+/* WHY: finance checks the photo against the typed amount. Stacking them forces a scroll
+   on a laptop and hides a mismatch. Two columns keep both in view. A narrow phone still
+   gets two columns, with the photo allowed to shrink. */
+.finance-slip-detail__review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
 .finance-slip-detail__fields,
 .finance-slip-detail__actions,
 .finance-slip-detail__history {
@@ -53,8 +63,8 @@
   margin: 0;
 }
 
-/* WHY: the side panel is already a narrow column. A second split inside it squeezes the
-   photo into a strip. The phone page is full width, so the photo can sit above the entry. */
-.finance-slips-page__panel .finance-slip-detail {
-  grid-template-columns: 1fr;
+/* WHY: the list panel is already half the page. The review split still keeps the photo
+   beside the entry, and each column takes the width that is left. */
+.finance-slips-page__panel .finance-slip-detail__review {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }

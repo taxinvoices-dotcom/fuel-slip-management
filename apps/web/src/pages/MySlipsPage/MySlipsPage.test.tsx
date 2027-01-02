@@ -92,7 +92,8 @@ describe('my slips', () => {
     });
     await db.put('items', {
       id: '33333333-3333-4333-8333-333333333333',
-      photoBlob: new Blob([new Uint8Array([1])], { type: 'image/jpeg' }),
+      photoBytes: new Uint8Array([1]).buffer,
+      photoType: 'image/jpeg',
       fields: { amount: '12.00', fuelType: 'petrol' },
       createdAt: '2026-12-23T11:00:00.000Z',
       attempts: 0,

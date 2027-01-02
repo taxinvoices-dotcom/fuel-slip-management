@@ -25,6 +25,7 @@ const envSchema = z.object({
   }),
   APP_ORIGIN: z.string().url(),
   S3_ENDPOINT: z.string().url(),
+  S3_PUBLIC_ENDPOINT: z.preprocess(emptyAsUndefined, z.string().url().optional()),
   S3_REGION: z.string().min(1),
   S3_BUCKET: z.string().min(1),
   S3_ACCESS_KEY: z.string().min(1),
@@ -75,6 +76,7 @@ export type AppConfig = Readonly<{
   appOrigin: string;
   s3: Readonly<{
     endpoint: string;
+    publicEndpoint: string;
     region: string;
     bucket: string;
     accessKey: string;
@@ -145,6 +147,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
     appOrigin: value.APP_ORIGIN,
     s3: Object.freeze({
       endpoint: value.S3_ENDPOINT,
+      publicEndpoint: value.S3_PUBLIC_ENDPOINT ?? value.S3_ENDPOINT,
       region: value.S3_REGION,
       bucket: value.S3_BUCKET,
       accessKey: value.S3_ACCESS_KEY,

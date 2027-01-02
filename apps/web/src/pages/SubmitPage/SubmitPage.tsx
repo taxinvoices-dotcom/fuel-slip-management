@@ -19,6 +19,7 @@ import {
   type FuelType,
   type QueueItem,
 } from '../../lib/sendQueue.ts';
+import { clearSubmitDraft, loadSubmitDraft, saveSubmitDraft } from '../../lib/submitDraft.ts';
 import './SubmitPage.css';
 
 const LAST_FUEL_KEY = 'fsms.lastFuelType';
@@ -39,7 +40,7 @@ type FieldErrors = {
  * until this slip is sent or thrown away, so a second tap cannot create a second row.
  */
 export function SubmitPage() {
-  const [draftKey, setDraftKey] = useState(() => crypto.randomUUID());
+  const [draftKey, setDraftKey] = useState<string>(() => crypto.randomUUID());
   const [step, setStep] = useState<'photo' | 'details' | 'sent' | 'queued'>('photo');
   const [photo, setPhoto] = useState<Blob | undefined>();
   const [previewUrl, setPreviewUrl] = useState<string | undefined>();
@@ -58,15 +59,55 @@ export function SubmitPage() {
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
   const sendingLock = useRef(false);
   const previewUrlRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     startSendQueue();
+    let cancelled = false;
+    // WHY: the first paint must wait for the saved draft. Showing an empty form first
+    // would overwrite the stored slip with blank fields before the restore finished.
+    loadSubmitDraft()
+      .then((draft) => {
+        if (cancelled || !draft) {
+          return;
+        }
+        setDraftKey(draft.draftKey);
+        setStep(draft.step);
+        setAmount(draft.amount);
+        setFuelType(draft.fuelType);
+        setVehicleId(draft.vehicleId);
+        setLitres(draft.litres);
+        setSlipNumber(draft.slipNumber);
+        if (draft.photo) {
+          const nextUrl = URL.createObjectURL(draft.photo);
+          revokePreview(previewUrlRef.current);
+          previewUrlRef.current = nextUrl;
+          setPreviewUrl(nextUrl);
+          setPhoto(draft.photo);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setDraftReady(true);
+        }
+      });
     return () => {
+      cancelled = true;
       revokePreview(previewUrlRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!draftReady || (step !== 'photo' && step !== 'details')) {
+      return;
+    }
+    void saveSubmitDraft(
+      { draftKey, step, amount, fuelType, vehicleId, litres, slipNumber },
+      photo,
+    ).catch(() => undefined);
+  }, [draftReady, draftKey, step, amount, fuelType, vehicleId, litres, slipNumber, photo]);
 
   useEffect(() => {
     if (step !== 'details') {
@@ -141,6 +182,7 @@ export function SubmitPage() {
   }
 
   function startAnother() {
+    void clearSubmitDraft();
     retake();
     setDraftKey(crypto.randomUUID());
     setStep('photo');
@@ -181,6 +223,7 @@ export function SubmitPage() {
       });
       const leftover = await waitForDraft(draftKey);
       if (!leftover) {
+        void clearSubmitDraft();
         setStep('sent');
         return;
       }
@@ -195,6 +238,7 @@ export function SubmitPage() {
         setSending(false);
         return;
       }
+      void clearSubmitDraft();
       setStep('queued');
     } catch {
       setSendError('Could not save this slip on the phone. Try again.');
@@ -204,28 +248,44 @@ export function SubmitPage() {
   }
 
   useEffect(() => {
-    if (step !== 'details') {
+    // WHY: a 503 queues the slip and the retry can succeed a few seconds later. The
+    // listener used to stop when the queued screen opened, so the driver stayed on
+    // "Saved on your phone" after the slip had already been stored.
+    if (step !== 'details' && step !== 'queued') {
       return;
     }
     const unsubscribe = subscribeQueue((event) => {
       if (event.type === 'sent' && event.id === draftKey) {
+        void clearSubmitDraft();
         setStep('sent');
       }
       if (event.type === 'queued' && event.id === draftKey) {
+        void clearSubmitDraft();
         setStep('queued');
       }
       if (event.type === 'failed' && event.id === draftKey) {
         setSendError(event.message);
+        setStep('details');
         sendingLock.current = false;
         setSending(false);
       }
       if (event.type === 'duplicate' && event.id === draftKey) {
+        setStep('details');
         sendingLock.current = false;
         setSending(false);
       }
     });
     return unsubscribe;
   }, [draftKey, step]);
+
+  if (!draftReady) {
+    return (
+      <PageFrame title="Send a slip" className="submit-page">
+        <OfflineBanner />
+        <p>Loading the slip.</p>
+      </PageFrame>
+    );
+  }
 
   if (step === 'sent') {
     return (
@@ -299,7 +359,9 @@ export function SubmitPage() {
           >
             Next
           </Button>
-        ) : null}
+        ) : (
+          <p className="submit-page__field-error">Take a photo of the slip before you continue.</p>
+        )}
       </PageFrame>
     );
   }
@@ -330,7 +392,10 @@ export function SubmitPage() {
           value={amount}
           error={errors.amount}
           autoFocus
-          onChange={setAmount}
+          onChange={(next) => {
+            setAmount(next);
+            setErrors((current) => ({ ...current, amount: undefined }));
+          }}
         />
         <div>
           <SegmentChoice

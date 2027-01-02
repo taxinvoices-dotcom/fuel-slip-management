@@ -4,7 +4,7 @@ Slip photos live in a private bucket. The API writes them with server-side encry
 
 ## Bucket settings
 
-Production is `af-south-1`. Development uses the MinIO container from Docker Compose (`S3_ENDPOINT`).
+Production is `af-south-1`. Development uses the MinIO container from Docker Compose (`S3_ENDPOINT`). When the API talks to storage on a private name, `S3_PUBLIC_ENDPOINT` is the host the browser opens. A signed URL is issued for that public host.
 
 - Block all public access. No public bucket policy and no public object ACL.
 - Default encryption on (SSE-S3, AES-256).

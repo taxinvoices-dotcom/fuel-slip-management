@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // WHY: the browser suite runs in Node and drives a page. It needs Node types, and it
+    // must not pull the jsdom test globals into the Playwright files.
+    "types": ["node"],
+    "lib": ["ES2022", "DOM"]
+  },
+  "include": ["e2e/**/*.ts", "playwright.config.ts"]
+}

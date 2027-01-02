@@ -11,6 +11,8 @@ const DEFAULT_URL_SECONDS = 60;
 
 export type PhotoBucketConfig = {
   endpoint: string;
+  /** Address the browser opens. Omit it when the API and the browser share one host. */
+  publicEndpoint?: string;
   region: string;
   bucket: string;
   accessKey: string;
@@ -46,15 +48,11 @@ export function usesPathStyle(endpoint: string): boolean {
  * still an image.
  */
 export function createPhotoStorage(config: PhotoBucketConfig): PhotoStorage {
-  const client = new S3Client({
-    region: config.region,
-    endpoint: config.endpoint,
-    forcePathStyle: usesPathStyle(config.endpoint),
-    credentials: {
-      accessKeyId: config.accessKey,
-      secretAccessKey: config.secretKey,
-    },
-  });
+  const client = photoClient(config, config.endpoint);
+  // WHY: Docker can reach MinIO as minio:9000, and a laptop browser cannot. The signature
+  // includes the host, so the URL has to be signed for the address the browser will open.
+  const publicEndpoint = config.publicEndpoint ?? config.endpoint;
+  const signer = publicEndpoint === config.endpoint ? client : photoClient(config, publicEndpoint);
 
   return {
     async putPhoto(key, body, contentType) {
@@ -71,7 +69,7 @@ export function createPhotoStorage(config: PhotoBucketConfig): PhotoStorage {
 
     async getSignedPhotoUrl(key, expiresInSeconds = DEFAULT_URL_SECONDS) {
       return getSignedUrl(
-        client,
+        signer,
         new GetObjectCommand({
           Bucket: config.bucket,
           Key: key,
@@ -109,4 +107,20 @@ export function createPhotoStorage(config: PhotoBucketConfig): PhotoStorage {
       return found;
     },
   };
+}
+
+/**
+ * WHY: upload and signing can use different hosts, and each host needs its own client.
+ * Path style follows that host, so MinIO and AWS are not mixed on one client.
+ */
+function photoClient(config: PhotoBucketConfig, endpoint: string): S3Client {
+  return new S3Client({
+    region: config.region,
+    endpoint,
+    forcePathStyle: usesPathStyle(endpoint),
+    credentials: {
+      accessKeyId: config.accessKey,
+      secretAccessKey: config.secretKey,
+    },
+  });
 }

@@ -13,6 +13,7 @@ import {
   SHELL_CACHE_CONTROL,
   cacheControlFor,
   fileInsideRoot,
+  nextSendError,
   preferredEncoding,
 } from '../src/web-static.ts';
 import { testSecurity } from './app-security.ts';
@@ -52,6 +53,18 @@ describe('web cache rules', () => {
     assert.equal(cacheControlFor('C:/app/dist/assets/app.js'), ASSET_CACHE_CONTROL);
     assert.equal(cacheControlFor('C:/app/dist/index.html'), SHELL_CACHE_CONTROL);
     assert.equal(cacheControlFor('C:/app/dist/sw.js'), SHELL_CACHE_CONTROL);
+  });
+
+  it('drops an aborted download and still reports any other send error', () => {
+    const seen: unknown[] = [];
+    const next = (error?: unknown) => {
+      seen.push(error);
+    };
+    nextSendError(Object.assign(new Error('aborted'), { code: 'ECONNABORTED' }), next);
+    nextSendError(Object.assign(new Error('reset'), { code: 'ECONNRESET' }), next);
+    const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+    nextSendError(missing, next);
+    assert.deepEqual(seen, [missing]);
   });
 
   it('refuses a path that leaves the web root', () => {
@@ -105,6 +118,10 @@ describe('production web app', () => {
       });
       assert.equal(brotli.status, 200);
       assert.equal(headerValue(brotli.headers, 'content-encoding'), 'br');
+      assert.equal(
+        headerValue(brotli.headers, 'content-type')?.startsWith('application/javascript'),
+        true,
+      );
       assert.equal(headerValue(brotli.headers, 'cache-control'), ASSET_CACHE_CONTROL);
       assert.equal(brotliDecompressSync(brotli.body).toString(), SCRIPT);
 

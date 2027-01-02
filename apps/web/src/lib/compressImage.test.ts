@@ -68,16 +68,30 @@ describe('compressImage', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it('retries at quality 0.65 when the first JPEG is still over 1 MB', async () => {
+  it('retries at a lower quality when the first JPEG is still over 180 KB', async () => {
     installBitmap(800, 600);
     const large = new Blob([new Uint8Array(1_200_000)], { type: 'image/jpeg' });
-    const small = new Blob([new Uint8Array(400_000)], { type: 'image/jpeg' });
-    const canvas = installCanvas([large, small]);
+    const medium = new Blob([new Uint8Array(500_000)], { type: 'image/jpeg' });
+    const small = new Blob([new Uint8Array(120_000)], { type: 'image/jpeg' });
+    const canvas = installCanvas([large, medium, small]);
 
     const result = await compressImage(fixtureFile());
 
-    expect(canvas.qualities).toEqual([0.8, 0.65]);
+    expect(canvas.qualities).toEqual([0.8, 0.6, 0.45]);
     expect(result).toBe(small);
+  });
+
+  it('keeps lowering quality while the JPEG stays over 180 KB', async () => {
+    installBitmap(800, 600);
+    const blobs = [400_000, 320_000, 260_000, 210_000, 150_000].map(
+      (size) => new Blob([new Uint8Array(size)], { type: 'image/jpeg' }),
+    );
+    const canvas = installCanvas(blobs);
+
+    const result = await compressImage(fixtureFile());
+
+    expect(canvas.qualities).toEqual([0.8, 0.6, 0.45, 0.32, 0.22]);
+    expect(result.size).toBe(150_000);
   });
 
   it('uses the original photo when compression fails and the file is under 3 MB', async () => {

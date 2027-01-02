@@ -314,6 +314,13 @@ function challengeRateLimit(): RequestHandler {
  */
 export function requireMfa(db: Pool): RequestHandler {
   return (req, res, next) => {
+    // WHY: the challenge page is a script and a stylesheet. Those files are not API calls.
+    // Blocking them leaves a finance user on a blank error after the password step, and the
+    // code box never appears. The API routes behind this check still refuse the session.
+    if (!req.path.startsWith('/api')) {
+      next();
+      return;
+    }
     const account = req.session.user;
     if (!account || !isStaff(account.role) || account.mfaVerified) {
       next();

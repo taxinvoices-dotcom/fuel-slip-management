@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setApiErrorListener } from './api.ts';
 import {
   confirmDuplicateSend,
   enqueueAndSend,
@@ -44,7 +45,10 @@ describe('send queue', () => {
     );
 
     const sending = enqueueAndSend(draft());
+    // WHY: the photo is read into bytes before the row is written, and the upload starts
+    // only after that write. Waiting for the row alone can release the upload before it begins.
     await vi.waitFor(async () => {
+      expect(release).toBeTypeOf('function');
       expect(await getQueueItem(draft().id)).toBeTruthy();
     });
     expect((await getQueueItem(draft().id))?.photoBlob).toBeTruthy();
@@ -134,6 +138,21 @@ describe('send queue', () => {
     expect(await getQueueItem(draft().id)).toBeUndefined();
   });
 
+  it('stores the photo as bytes so WebKit can keep the slip offline', async () => {
+    setSlipUploaderForTests(async () => ({ kind: 'retry', status: 503, message: 'Busy' }));
+    await enqueueAndSend(draft());
+    const { openDB } = await import('idb');
+    const db = await openDB('fsms-slip-queue', 1);
+    const stored = (await db.get('items', draft().id)) as {
+      photoBlob?: Blob;
+      photoBytes?: ArrayBuffer;
+    };
+    db.close();
+    expect(stored.photoBlob).toBeUndefined();
+    expect(stored.photoBytes?.byteLength).toBe(photo.size);
+    expect((await getQueueItem(draft().id))?.photoBlob.size).toBe(photo.size);
+  });
+
   it('resumes a pending item after the page is opened again', async () => {
     setSlipUploaderForTests(async () => ({ kind: 'retry', status: 503, message: 'Busy' }));
     await enqueueAndSend(draft());
@@ -149,7 +168,8 @@ describe('send queue', () => {
     });
     await db.put('items', {
       id: draft().id,
-      photoBlob: photo,
+      photoBytes: new Uint8Array([1, 2, 3]).buffer,
+      photoType: 'image/jpeg',
       fields: { amount: '850.50', fuelType: 'diesel' },
       createdAt: '2026-12-23T10:00:00.000Z',
       attempts: 1,
@@ -206,5 +226,44 @@ describe('send queue', () => {
     expect(outcome).toEqual({ kind: 'sent' });
     expect(headers['Accept']).toBe('application/json');
     expect(headers['Content-Type']).toBeUndefined();
+  });
+
+  it('tells the session listener when the upload is refused as signed out', async () => {
+    const seen: string[] = [];
+    setApiErrorListener((error) => {
+      seen.push(error.code);
+    });
+    class FakeXhr {
+      status = 401;
+      responseText = JSON.stringify({
+        error: { code: 'UNAUTHENTICATED', message: 'Sign in again.', requestId: 'req-1' },
+      });
+      withCredentials = false;
+      upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      open(): void {}
+      setRequestHeader(): void {}
+      getResponseHeader(): string | null {
+        return null;
+      }
+      send(): void {
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    await uploadWithXhr(
+      {
+        id: draft().id,
+        photoBlob: photo,
+        fields: { amount: '850.50', fuelType: 'diesel' },
+        createdAt: '2026-12-23T10:00:00.000Z',
+        attempts: 1,
+        state: 'sending',
+      },
+      () => undefined,
+    );
+    expect(seen).toEqual(['UNAUTHENTICATED']);
+    setApiErrorListener(undefined);
   });
 });

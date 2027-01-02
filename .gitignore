@@ -16,6 +16,13 @@ Thumbs.db
 # WHY: JUnit files are produced by the test run and uploaded from CI. They are not source.
 test-results/
 
+# WHY: Playwright writes the HTML report, the failure videos, and the seed admin secret
+# for this machine. The screenshot baselines stay in git so a layout change is visible.
+playwright-report/
+blob-report/
+apps/web/e2e/.auth/
+apps/web/e2e/.generated/
+
 # WHY: CI writes this file from the zod schemas before Schemathesis runs. It is not source.
 docs/openapi.json
 

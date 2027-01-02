@@ -1,15 +1,24 @@
 /**
  * WHY: the chart is 30 Johannesburg calendar days. The phone clock may be in another
  * zone, so the day is read in Africa/Johannesburg and then shifted as a date, not as
- * a local timestamp.
+ * a local timestamp. The parts are joined here because en-CA is YYYY-MM-DD in Chromium
+ * and MM/DD/YYYY in WebKit. A slash date makes the chart request NaN and the API refuses it.
  */
 export function johannesburgToday(now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
+  const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Johannesburg',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(now);
+  }).formatToParts(now);
+  const year = datePart(parts, 'year');
+  const month = datePart(parts, 'month').padStart(2, '0');
+  const day = datePart(parts, 'day').padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
+  return parts.find((part) => part.type === type)?.value ?? '';
 }
 
 /**

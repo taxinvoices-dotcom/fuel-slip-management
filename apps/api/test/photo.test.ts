@@ -245,4 +245,30 @@ describe('private photo bucket', () => {
     const afterDelete = await fetch(await storage.getSignedPhotoUrl(key, 60));
     assert.notEqual(afterDelete.status, 200);
   });
+
+  it('signs the photo URL for the public host the browser opens', async () => {
+    // WHY: the upload host and the browser host can differ. The signature has to name
+    // the host the browser will call, or MinIO rejects the photo as a bad signature.
+    const publicHost = new URL(endpoint).hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
+    const publicEndpoint = endpoint.replace(new URL(endpoint).hostname, publicHost);
+    const storage = createPhotoStorage({
+      endpoint,
+      publicEndpoint,
+      region: 'af-south-1',
+      bucket: BUCKET,
+      accessKey: 'fsms',
+      secretKey: 'fsms_dev_secret',
+    });
+    const key = photoObjectKey(
+      new Date('2026-06-15T12:00:00Z'),
+      '33333333-3333-4333-8333-333333333333',
+    );
+    const photo = await processPhoto(await pngBytes(8, 8));
+    await storage.putPhoto(key, photo.buffer, 'image/jpeg');
+    const url = await storage.getSignedPhotoUrl(key, 60);
+    assert.equal(new URL(url).hostname, publicHost);
+    const opened = await fetch(url);
+    assert.equal(opened.status, 200);
+    await storage.deletePhoto(key);
+  });
 });
