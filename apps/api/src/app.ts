@@ -2,12 +2,12 @@ import { performance } from 'node:perf_hooks';
 import compression from 'compression';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { pinoHttp } from 'pino-http';
-import { stdSerializers, type Logger } from 'pino';
+import { type Logger } from 'pino';
 import { containsNullByte } from '@fsms/shared';
 import { AppError, errorBody } from './lib/errors.ts';
 import { queryKeysAllowed } from './lib/input.ts';
 import { openApiDocument } from './openapi.ts';
-import { redactRequestUrl } from './lib/request-log.ts';
+import { accessLogsEnabled, serializeRequestLog, serializeResponseLog } from './lib/request-log.ts';
 import { resolveRequestId } from './lib/request-id.ts';
 import { route } from './middleware/authz.ts';
 import {
@@ -52,7 +52,7 @@ export type AppDeps = {
   webRoot?: string;
   nodeEnv?: 'development' | 'test' | 'production';
   metricsToken?: string;
-  rateLimits?: { apiPerMinute?: number; authPerMinute?: number };
+  rateLimits?: { apiPerMinute?: number; authPerMinute?: number; uploadPerWindow?: number };
 };
 
 type RequestWithId = express.Request & { id?: string };
@@ -159,6 +159,10 @@ export function createApp(deps: AppDeps): Express {
   // secure cookie flag use the forwarded connection instead of the balancer's own address.
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  // WHY: API responses are Cache-Control no-store, so a browser must not reuse them. Express
+  // still hashes every JSON body to build an ETag. That hash is wasted CPU on a slip list
+  // that 100 finance readers request together, and a cached validator would be unused.
+  app.disable('etag');
 
   // WHY: this is first so every later line, including a rejected body, carries the same id.
   app.use(requestIdMiddleware());
@@ -174,8 +178,11 @@ export function createApp(deps: AppDeps): Express {
   // the wire are smaller for a phone on 4G, while the headers are already attached.
   // A precompressed asset already sets Content-Encoding. Running gzip over those bytes
   // would corrupt the file. JSON responses do not set that header, so they are still compressed.
+  // Level 1 keeps that saving and spends less CPU than the default level. 100 finance readers
+  // otherwise wait on gzip while the phone still receives a smaller body.
   app.use(
     compression({
+      level: 1,
       filter(req, res) {
         if (res.getHeader('Content-Encoding')) {
           return false;
@@ -190,46 +197,51 @@ export function createApp(deps: AppDeps): Express {
   app.use(observeRequest(nodeEnv));
 
   // WHY: the logger sits before the JSON parser so an oversized or invalid body is still
-  // logged. Authorization, the cookie, and any field named password are redacted so a
-  // login attempt cannot land in the log file.
-  app.use(
-    pinoHttp({
-      logger: deps.logger,
-      genReqId: (req) => {
-        const existing = (req as RequestWithId).id;
-        return existing ?? resolveRequestId(req.headers);
-      },
-      redact: {
-        paths: [
-          'req.headers.authorization',
-          'req.headers.cookie',
-          'req.body.password',
-          'req.body.currentPassword',
-          'req.body.newPassword',
-          'req.body.email',
-          'req.body.code',
-          'req.body.backupCode',
-          'req.body.backupCodes',
-          'req.query.q',
-          'password',
-          '*.password',
-          '*.currentPassword',
-          '*.newPassword',
-          '*.email',
-        ],
-        censor: '[redacted]',
-      },
-      serializers: {
-        req(incoming) {
-          const serialized = stdSerializers.req(incoming);
-          if (typeof serialized.url === 'string') {
-            serialized.url = redactRequestUrl(serialized.url);
-          }
-          return serialized;
+  // logged. The serializer keeps the method, the path, and the status. Headers stay out,
+  // so a session cookie or a password field cannot land in the log file.
+  // wrapSerializers stays off because the default wrapper copies every header, including
+  // the session cookie, before our serializer can drop it.
+  if (accessLogsEnabled(deps.logger)) {
+    app.use(
+      pinoHttp({
+        logger: deps.logger,
+        wrapSerializers: false,
+        genReqId: (req) => {
+          const existing = (req as RequestWithId).id;
+          return existing ?? resolveRequestId(req.headers);
         },
-      },
-    }),
-  );
+        redact: {
+          paths: [
+            'req.headers.authorization',
+            'req.headers.cookie',
+            'res.headers["set-cookie"]',
+            'req.body.password',
+            'req.body.currentPassword',
+            'req.body.newPassword',
+            'req.body.email',
+            'req.body.code',
+            'req.body.backupCode',
+            'req.body.backupCodes',
+            'req.query.q',
+            'password',
+            '*.password',
+            '*.currentPassword',
+            '*.newPassword',
+            '*.email',
+          ],
+          censor: '[redacted]',
+        },
+        serializers: {
+          req(incoming) {
+            return serializeRequestLog(incoming);
+          },
+          res(outgoing) {
+            return serializeResponseLog(outgoing);
+          },
+        },
+      }),
+    );
+  }
 
   // WHY: the address limits run before the body is read. A flood of writes is refused here,
   // and /healthz is outside /api so a load balancer is not counted.
@@ -345,7 +357,7 @@ export function createApp(deps: AppDeps): Express {
 
   // WHY: the upload limit needs the session user, so it sits after the session middleware
   // and before the routes. POST /api/slips is counted even though that handler comes later.
-  app.use(uploadRateLimit());
+  app.use(uploadRateLimit(deps.rateLimits?.uploadPerWindow));
 
   // WHY: the overload check sits with the upload limit. It refuses only POST /api/slips
   // when the last second of event-loop delay is over 200 ms, so finance reads still run.

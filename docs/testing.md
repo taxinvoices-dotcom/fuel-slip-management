@@ -15,6 +15,8 @@ This note says how to run each test type on a laptop and in CI.
 | Mutation         | `npm run test:mutation`                                | Stryker on money, totals, credit, and password                                                   |
 | Correctness      | `npm exec -w @fsms/api -- vitest run test/correctness` | 10,000-slip reconciliation, money properties, credit examples, time zones, and rejected rounding |
 | Browser journeys | `npm run test:e2e`                                     | Playwright on the compose stack: phones, laptop, offline, finance, admin, and axe                |
+| Load smoke       | k6 `LOAD_PROFILE=smoke` on `tests/load/read.js`        | 5 users for 30 seconds against the compose stack; pull requests run this as `load-smoke`         |
+| Load full        | k6 on `tests/load/read.js` and `tests/load/upload.js`  | 100 finance readers, a spike to 200, and 20 drivers uploading a 1 MB photo                       |
 
 Docker must be running for the API integration tests. The suite starts PostgreSQL 16 and MinIO once, then copies a migrated template database for each test file.
 
@@ -50,6 +52,37 @@ A second job writes `docs/openapi.json` from the zod schemas, starts the API on 
 A third job starts `docker compose -f docker-compose.yml -f docker-compose.e2e.yml`, installs Chromium and WebKit, and runs `npm run test:e2e`. The journeys use the database `fsms_e2e`, so the 500000-slip performance set on the laptop database stays out of the way. Each test creates its own users through the admin API. Trace, screenshot, and video are kept when a test fails. On a laptop, stop `npm run dev` first so port 3000 is free, then run the same command. On this Windows laptop, Application Control blocks the WebKit libraries `brotlidec.dll` and `libcurl.dll`, so the `iphone` project cannot launch here. Start the stack on Windows, then run that project in a Linux container with `FSMS_E2E_STACK_READY=1`. That flag stops the container from calling compose, because a compose bind from the container would mount an empty folder. Mount a Docker volume over `apps/web/test-results` and set `PLAYWRIGHT_OUTPUT_DIR` to that folder, because a trace write onto the Windows project folder can fail with a permission error. The CI job uses Linux and starts the stack itself.
 
 `npm run test:mutation` starts Postgres and MinIO once, then runs Stryker. Each mutant reuses that pair.
+
+## Load tests
+
+The full numbers belong on the 500,000-slip database. Leave that set in place. The commands are:
+
+```text
+docker compose up -d
+npm run db:migrate
+npm run db:seed
+npm run db:seed:perf -- 500000
+docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --wait api
+npm run load:setup
+```
+
+Then run k6 from the repo root. On a laptop without k6 installed, use the Grafana image. Share the API container network so the 1 MB upload stays on the Docker network. `host.docker.internal` on Docker Desktop adds enough send time to miss the 2 second upload bar even when the API itself is inside that bar.
+
+```text
+docker run --rm --network container:fsms-api-1 -v "$($PWD.Path):/work" -w /work -e LOAD_BASE_URL=http://127.0.0.1:3000 -e LOAD_ORIGIN=http://localhost:3000 grafana/k6:0.57.0 run tests/load/read.js
+```
+
+Use the same command with `tests/load/upload.js` for the upload run.
+
+Write the UTC start time to `tests/load/results/started-at.txt` before the upload script, pass `--console-output tests/load/results/upload-keys.log`, then run `npm run load:verify`. Duplicate idempotency groups must be zero.
+
+`npm run load:setup` ends with `VACUUM (ANALYZE) fuel_slips`. ANALYZE alone leaves the visibility map empty, and the totals index then fetches the heap. Vacuum does not delete the 500,000-slip set.
+
+`LOAD_PROFILE=smoke` runs 5 users for 30 seconds. The read smoke threshold is p95 under 800 ms. The full read thresholds stay at p95 under 300 ms and an error rate under 0.1%. Do not raise a threshold to match a slow result.
+
+The load overlay raises login, API, and upload ceilings because every virtual user signs in from one address. It also points the API at database `fsms` and starts two API workers with 30 database connections each. Stop the browser-journey API first if port 3000 is already taken. The scripts refuse a URL that contains `prod` or `production`.
+
+Pull requests run the `load-smoke` job. The full staging run is the `Load` workflow, started by hand, against `LOAD_BASE_URL`. That workflow also needs `LOAD_ORIGIN`, `LOAD_PASSWORD`, `LOAD_FINANCE_ACCOUNTS_JSON`, `LOAD_DRIVER_EMAILS_JSON`, and `LOAD_AMOUNTS_JSON`.
 
 ## Factories and the clock
 

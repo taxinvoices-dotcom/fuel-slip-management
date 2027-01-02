@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { AppError, errorBody } from '../../lib/errors.ts';
+import { clearSlipListCache } from '../../lib/slip-list-cache.ts';
 import { queryKeysAllowed } from '../../lib/input.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from '../auth/audit-request.ts';
@@ -159,6 +160,9 @@ export function createSlipRouter(deps: {
             return;
           }
           const status = result.kind === 'created' ? 201 : 200;
+          if (result.kind === 'created') {
+            clearSlipListCache();
+          }
           res.status(status).json(toPublicSlip(result.slip));
         })
         .catch(next);

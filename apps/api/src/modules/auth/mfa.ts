@@ -21,6 +21,7 @@ import {
 } from './account.ts';
 import { retryAfterSeconds } from './lockout.ts';
 import { hashPassword, verifyPassword } from './password.ts';
+import { clearSessionReadCache } from './session.ts';
 import { decryptTotpSecret, encryptTotpSecret } from './totp-secret.ts';
 
 const ISSUER = 'Fuel Slips';
@@ -548,6 +549,7 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
             [target.id],
           );
           await client.query(`DELETE FROM "session" WHERE sess->'user'->>'id' = $1`, [target.id]);
+          clearSessionReadCache();
           await record(client, {
             actor: { id: actor.id, role: actor.role },
             action: 'mfa_reset',

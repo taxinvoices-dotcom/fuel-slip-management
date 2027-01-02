@@ -1,7 +1,7 @@
 import { startPostgres, type TestPostgres } from './containers.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
-import { createPool } from '../src/db/pool.ts';
+import { createPool, warmPool } from '../src/db/pool.ts';
 import { withTransaction } from '../src/db/tx.ts';
 
 /**
@@ -26,6 +26,18 @@ describe('database access', () => {
   afterAll(async () => {
     await pool.end();
     await container.stop();
+  });
+
+  it('opens the pool up to its maximum and leaves every client idle', async () => {
+    const warmed = createPool(container.getConnectionUri(), 4);
+    try {
+      const opened = await warmPool(warmed, 4);
+      expect(opened).toBe(4);
+      expect(warmed.totalCount).toBe(4);
+      expectClientReleased(warmed);
+    } finally {
+      await warmed.end();
+    }
   });
 
   it('keeps a numeric sum as the text 0.30', async () => {

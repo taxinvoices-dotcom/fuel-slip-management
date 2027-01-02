@@ -127,6 +127,11 @@ describe('route labels', () => {
     const name = queryName(`SELECT id FROM fuel_slips WHERE id = '${SLIP_ID}'`);
     assert.equal(name, 'select_fuel_slips');
     assert.equal(name.includes(SLIP_ID), false);
+    assert.equal(
+      queryName(`SELECT id FROM fuel_slips WHERE id = '${SLIP_ID}'`),
+      'select_fuel_slips',
+    );
+    assert.equal(queryName('SELECT sess FROM session WHERE sid = $1'), 'select_session');
     assert.equal(DURATION_BUCKETS_SECONDS[0], 0.025);
     assert.equal(DURATION_BUCKETS_SECONDS.at(-1), 5);
   });

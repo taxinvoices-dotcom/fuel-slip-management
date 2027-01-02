@@ -224,14 +224,12 @@ export function authRateLimit(limit = AUTH_REQUESTS_PER_MINUTE): RequestHandler 
  * WHY: each signed-in user may upload 60 slips in 10 minutes. That matches a pump queue
  * and stops one account filling the disk. The limit is mounted on POST /api/slips so the
  * handler cannot forget it. Requests without a user are counted by address so they cannot
- * share one anonymous bucket.
+ * share one anonymous bucket. A load run may pass a higher ceiling so 20 drivers for five
+ * minutes measure the server rather than this gate.
  */
-export function uploadRateLimit(): RequestHandler {
-  const limiter = limited(
-    UPLOAD_WINDOW_MS,
-    UPLOAD_REQUESTS_PER_WINDOW,
-    'Too many uploads. Try again later.',
-    (req) => uploadRateKey(req.session?.user?.id, ipKeyGenerator(req.ip ?? '')),
+export function uploadRateLimit(limit = UPLOAD_REQUESTS_PER_WINDOW): RequestHandler {
+  const limiter = limited(UPLOAD_WINDOW_MS, limit, 'Too many uploads. Try again later.', (req) =>
+    uploadRateKey(req.session?.user?.id, ipKeyGenerator(req.ip ?? '')),
   );
   return (req, res, next) => {
     if (req.method === 'POST' && req.path === UPLOAD_PATH) {

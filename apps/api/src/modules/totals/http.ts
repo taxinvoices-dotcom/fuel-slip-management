@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { route } from '../../middleware/authz.ts';
 import { requestId } from '../auth/audit-request.ts';
 import { errorBody } from '../../lib/errors.ts';
-import { readPeriod, readSeries, readSummary, type TotalsFilter } from './queries.ts';
+import { readPeriodOnce } from './coalesce.ts';
+import { readSeries, readSummary, type TotalsFilter } from './queries.ts';
 import { inclusiveDayCount, isIsoDate, MAX_SERIES_DAYS, rangeLabel } from './range.ts';
 
 const optionalId = z.preprocess(
@@ -79,7 +80,7 @@ export function createTotalsRouter(deps: { db: Pool; weekStartsOn: number }): Ro
       sendInvalid(res);
       return;
     }
-    readPeriod(
+    readPeriodOnce(
       db,
       {
         ...filters(parsed.data),

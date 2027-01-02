@@ -4,5 +4,6 @@
     // WHY: the database scripts run in Node, not in the browser. They need Node's types and nothing from the DOM.
     "types": ["node"]
   },
-  "include": ["scripts/**/*.ts"]
+  "//include": "WHY: a script imports an API query module, and that module's types load the session store. The connect-pg-simple declaration lives with the API, so the scripts project has to include it or typecheck fails on a missing module.",
+  "include": ["scripts/**/*.ts", "apps/api/src/types/**/*.d.ts"]
 }

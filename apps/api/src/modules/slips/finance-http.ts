@@ -11,6 +11,14 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { withTransaction } from '../../db/tx.ts';
 import { AppError, errorBody } from '../../lib/errors.ts';
+import {
+  abandonSlipListRefresh,
+  beginSlipListRefresh,
+  clearSlipListCache,
+  readSlipListCache,
+  slipListCacheIsFresh,
+  writeSlipListCache,
+} from '../../lib/slip-list-cache.ts';
 import { queryKeysAllowed } from '../../lib/input.ts';
 import { route, type ActiveAccount } from '../../middleware/authz.ts';
 import { auditFromRequest, requestId } from '../auth/audit-request.ts';
@@ -95,6 +103,14 @@ function accountFrom(res: Response): ActiveAccount {
 
 function sendError(res: Response, error: AppError): void {
   res.status(error.httpStatus).json(errorBody(error.code, error.message, requestId(res)));
+}
+
+/**
+ * WHY: a cached slip page is already JSON text. Sending that text skips building the same
+ * body again for every finance poll. The content type stays the one res.json would set.
+ */
+function sendSlipPage(res: Response, payload: string): void {
+  res.status(200).type('application/json').send(payload);
 }
 
 function sendStale(res: Response, slip: FinanceSlip): void {
@@ -251,9 +267,14 @@ function slipId(req: Request): string {
  * These routes add the company view, the correction, and the export. The photo URL is not on the
  * list. Opening the photo is its own request, and that request is audited before the URL exists.
  */
-export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage }): Router {
+export function createFinanceSlipRouter(deps: {
+  db: Pool;
+  storage: PhotoStorage;
+  cacheReads?: boolean;
+}): Router {
   const router = createRouter();
   const db = deps.db;
+  const cacheReads = deps.cacheReads === true;
   const staff = { roles: ['finance', 'admin'] } as const;
 
   route(router, 'get', '/export', staff, db, (req: Request, res: Response, next) => {
@@ -314,17 +335,49 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
       next(error);
       return;
     }
-    const page = searchSlips(db, parsed.filters, cursor);
-    const total = parsed.includeFilteredTotal
-      ? readFilteredTotal(db, parsed.filters)
-      : Promise.resolve(undefined);
-    Promise.all([page, total])
-      .then(([found, filteredTotal]) => {
-        res.status(200).json({
-          slips: found.slips,
-          nextCursor: found.nextCursor,
-          ...(filteredTotal === undefined ? {} : { filteredTotal }),
-        });
+    const cacheKey = cacheReads ? `slips:${req.originalUrl}` : undefined;
+    const loadPage = (): Promise<{
+      slips: FinanceSlip[];
+      nextCursor: string | null;
+      filteredTotal?: { amount: string; count: number };
+    }> => {
+      const page = searchSlips(db, parsed.filters, cursor);
+      const total = parsed.includeFilteredTotal
+        ? readFilteredTotal(db, parsed.filters)
+        : Promise.resolve(undefined);
+      return Promise.all([page, total]).then(([found, filteredTotal]) => ({
+        slips: found.slips,
+        nextCursor: found.nextCursor,
+        ...(filteredTotal === undefined ? {} : { filteredTotal }),
+      }));
+    };
+    if (cacheKey !== undefined) {
+      const cached = readSlipListCache(cacheKey);
+      if (typeof cached === 'string' && slipListCacheIsFresh(cacheKey)) {
+        sendSlipPage(res, cached);
+        return;
+      }
+      if (typeof cached === 'string') {
+        if (beginSlipListRefresh(cacheKey)) {
+          void loadPage()
+            .then((body) => {
+              writeSlipListCache(cacheKey, JSON.stringify(body));
+            })
+            .catch(() => {
+              abandonSlipListRefresh(cacheKey);
+            });
+        }
+        sendSlipPage(res, cached);
+        return;
+      }
+    }
+    loadPage()
+      .then((body) => {
+        const payload = JSON.stringify(body);
+        if (cacheKey !== undefined) {
+          writeSlipListCache(cacheKey, payload);
+        }
+        sendSlipPage(res, payload);
       })
       .catch(next);
   });
@@ -493,6 +546,7 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
       return result.after;
     })
       .then((slip) => {
+        clearSlipListCache();
         res.status(200).json(slip);
       })
       .catch((error: unknown) => sendChangeError(res, next, error));
@@ -531,6 +585,7 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
       return result.after;
     })
       .then((slip) => {
+        clearSlipListCache();
         res.status(200).json(slip);
       })
       .catch((error: unknown) => sendChangeError(res, next, error));
@@ -579,6 +634,7 @@ export function createFinanceSlipRouter(deps: { db: Pool; storage: PhotoStorage 
       return result.after;
     })
       .then((slip) => {
+        clearSlipListCache();
         res.status(200).json(slip);
       })
       .catch((error: unknown) => sendChangeError(res, next, error));

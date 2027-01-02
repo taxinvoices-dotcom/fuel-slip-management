@@ -61,4 +61,12 @@ describe('OpenAPI document', () => {
     expect(hidden.status).toBe(404);
     expect(hidden.body.error.code).toBe('NOT_FOUND');
   });
+
+  it('gzips a JSON response when the client asks for gzip', async () => {
+    const compressed = await request(testApp('development'))
+      .get('/api/openapi.json')
+      .set('Accept-Encoding', 'gzip');
+    expect(compressed.status).toBe(200);
+    expect(compressed.headers['content-encoding']).toBe('gzip');
+  });
 });

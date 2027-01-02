@@ -6,7 +6,11 @@ import { startSharedContainers, stopSharedContainers } from './containers-runtim
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(apiRoot, '../..');
 
-const nodeTests = ['../../scripts/seed.test.ts', '../../scripts/explain-hot-queries.test.ts'];
+const nodeTests = [
+  '../../scripts/seed.test.ts',
+  '../../scripts/explain-hot-queries.test.ts',
+  '../../scripts/load-plan.test.ts',
+];
 
 /**
  * WHY: a failed child must fail the script, and the containers still have to stop. Leaving

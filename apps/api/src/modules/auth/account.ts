@@ -4,6 +4,7 @@ import { withTransaction } from '../../db/tx.ts';
 import type { AuditAction } from '../audit/actions.ts';
 import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { lockDurationMs } from './lockout.ts';
+import { clearSessionReadCache } from './session.ts';
 
 export const INVALID_LOGIN_MESSAGE = 'Email or password is incorrect. Check both and try again.';
 
@@ -287,6 +288,7 @@ export async function recordPasswordChange(
       user.id,
       keepSessionId,
     ]);
+    clearSessionReadCache();
     await insertAudit(client, 'password_changed', user, trail);
   });
 }

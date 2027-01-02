@@ -29,6 +29,7 @@ export function mountRoutes(
     storage: PhotoStorage;
     weekStartsOn?: number;
     onInserted?: (client: PoolClient) => Promise<void>;
+    cacheReads?: boolean;
   },
 ): void {
   mountRouter(parent, '/api/auth', createAuthRouter({ db: deps.db, totpKey: deps.totpKey }));
@@ -47,7 +48,11 @@ export function mountRoutes(
   mountRouter(
     parent,
     '/api/finance',
-    createFinanceSlipRouter({ db: deps.db, storage: deps.storage }),
+    createFinanceSlipRouter({
+      db: deps.db,
+      storage: deps.storage,
+      cacheReads: deps.cacheReads === true,
+    }),
   );
   mountRouter(
     parent,

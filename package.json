@@ -28,6 +28,8 @@
     "db:explain": "tsx scripts/explain-hot-queries.ts",
     "openapi": "tsx scripts/write-openapi.ts",
     "test:e2e": "npm exec -w @fsms/web -- playwright test",
+    "load:setup": "tsx scripts/load-setup.ts",
+    "load:verify": "tsx scripts/load-verify.ts",
     "test:scale": "docker compose -f docker-compose.scale.yml up -d && docker compose -f docker-compose.scale.yml up -d --wait api-a api-b proxy && npm exec -w @fsms/api -- vitest run --config vitest.scale.config.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

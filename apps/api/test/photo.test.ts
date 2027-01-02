@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { assert, after, before, describe, it } from './node-compat.ts';
 import exifr from 'exifr';
@@ -10,12 +11,19 @@ import {
   PHOTO_QUEUE_WAITING_MAX,
   PHOTO_RETRY_AFTER_SECONDS,
   PhotoBusyError,
+  photoCanKeepJpeg,
+  photoNeedsShrink,
+  photoNeedsTurn,
   photoQueueIsBusy,
   photoQueueWaitingMax,
   processPhoto,
 } from '../src/modules/storage/image.ts';
 import { photoObjectKey } from '../src/modules/storage/key.ts';
-import { createPhotoStorage, usesPathStyle } from '../src/modules/storage/s3.ts';
+import {
+  createPhotoStorage,
+  S3_REQUEST_CHECKSUMS,
+  usesPathStyle,
+} from '../src/modules/storage/s3.ts';
 
 const BUCKET = 'fuel-slips';
 const MINIO_KEY = 'local:qrEicnb6csfWU2/HnWfIRCz3g0mGGXWqbrG5ONZyHig=';
@@ -138,6 +146,48 @@ describe('photo processing', () => {
     assert.ok(bottom[2] !== undefined && bottom[2] > 200);
   });
 
+  it('turns only a sideways photo and shrinks only an edge over 1600', () => {
+    assert.equal(photoNeedsTurn(undefined), false);
+    assert.equal(photoNeedsTurn(1), false);
+    assert.equal(photoNeedsTurn(6), true);
+    assert.equal(photoNeedsShrink(1600, 1200), false);
+    assert.equal(photoNeedsShrink(1601, 800), true);
+    assert.equal(photoNeedsShrink(800, 1601), true);
+  });
+
+  it('keeps a clean JPEG that already fits and still strips GPS', async () => {
+    assert.equal(photoCanKeepJpeg('jpeg', 1, 1600, 1200, {}), true);
+    assert.equal(photoCanKeepJpeg('png', 1, 32, 24, {}), false);
+    assert.equal(photoCanKeepJpeg('jpeg', 6, 40, 20, {}), false);
+    assert.equal(photoCanKeepJpeg('jpeg', 1, 1601, 800, {}), false);
+    assert.equal(photoCanKeepJpeg('jpeg', 1, 16, 16, { exif: Buffer.from([1]) }), false);
+
+    const clean = await sharp({
+      create: { width: 24, height: 16, channels: 3, background: { r: 12, g: 34, b: 56 } },
+    })
+      .jpeg()
+      .toBuffer();
+    const kept = await processPhoto(clean);
+    assert.equal(kept.bytes, clean.length);
+    assert.equal(kept.checksum, createHash('sha256').update(clean).digest('hex'));
+    assert.equal(kept.width, 24);
+    assert.equal(kept.height, 16);
+
+    const withGps = await sharp(clean)
+      .withExif({
+        IFD3: {
+          GPSLatitudeRef: 'N',
+          GPSLatitude: '51/1 30/1 3230/100',
+          GPSLongitudeRef: 'W',
+          GPSLongitude: '0/1 7/1 4366/100',
+        },
+      })
+      .toBuffer();
+    const stripped = await processPhoto(withGps);
+    assert.equal(await exifr.gps(stripped.buffer), undefined);
+    assert.notEqual(stripped.checksum, createHash('sha256').update(withGps).digest('hex'));
+  });
+
   it('fits the long side to 1600 and does not enlarge a small photo', async () => {
     const wide = await processPhoto(await pngBytes(3200, 800));
     assert.equal(wide.width, 1600);
@@ -204,6 +254,10 @@ describe('private photo bucket', () => {
   it('uses path style for MinIO and virtual hosts for AWS', () => {
     assert.equal(usesPathStyle('http://localhost:9000'), true);
     assert.equal(usesPathStyle('https://s3.af-south-1.amazonaws.com'), false);
+  });
+
+  it('asks for an SDK checksum only when the put requires one', () => {
+    assert.equal(S3_REQUEST_CHECKSUMS, 'WHEN_REQUIRED');
   });
 
   it('stores a private object and expires a one-second signed URL', async () => {

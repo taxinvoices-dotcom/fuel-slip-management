@@ -35,17 +35,38 @@ export function inclusiveDayCount(from: string, to: string): number {
   return Math.round((end - start) / 86_400_000) + 1;
 }
 
+// WHY: 100 finance readers ask for the same day label on every totals poll. Building a new
+// Intl formatter for each of those calls spends CPU on a string that does not change.
+const DAY_LABEL_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+
+const DAY_LABEL_CACHE_MAX = 800;
+const dayLabels = new Map<string, string>();
+
+/**
+ * WHY: the label is a pure function of the calendar date. Caching it keeps a repeated poll
+ * from formatting the same day again. The map is cleared when it grows past two years of
+ * dates, so a long-running process cannot keep every date a client has ever asked for.
+ */
 function dayLabel(iso: string): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  }).formatToParts(new Date(`${iso}T00:00:00Z`));
+  const cached = dayLabels.get(iso);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const parts = DAY_LABEL_FORMAT.formatToParts(new Date(`${iso}T00:00:00Z`));
   const weekday = parts.find((part) => part.type === 'weekday')?.value ?? '';
   const day = parts.find((part) => part.type === 'day')?.value ?? '';
   const month = parts.find((part) => part.type === 'month')?.value ?? '';
-  return `${weekday} ${day} ${month}`;
+  const label = `${weekday} ${day} ${month}`;
+  if (dayLabels.size >= DAY_LABEL_CACHE_MAX) {
+    dayLabels.clear();
+  }
+  dayLabels.set(iso, label);
+  return label;
 }
 
 /**

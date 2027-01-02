@@ -62,10 +62,12 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(8 * 60 * 60 * 1000),
+  LOG_LEVEL: z.preprocess(emptyAsUndefined, z.enum(['debug', 'info', 'warn', 'error']).optional()),
 });
 
 export type AppConfig = Readonly<{
   nodeEnv: 'development' | 'test' | 'production';
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
   port: number;
   databaseUrl: string;
   dbPoolMax: number;
@@ -137,6 +139,10 @@ export function parseEnv(source: NodeJS.ProcessEnv): AppConfig {
   const value = parsed.data;
   return Object.freeze({
     nodeEnv: value.NODE_ENV,
+    // WHY: a load run writes one line per request, and that stdout pipe sits on the same
+    // cores as the handler. warn keeps slow-query and error lines, and drops the access log.
+    // An unset value keeps debug outside production so a laptop still sees each request.
+    logLevel: value.LOG_LEVEL ?? (value.NODE_ENV === 'production' ? 'info' : 'debug'),
     port: value.PORT,
     databaseUrl: value.DATABASE_URL,
     dbPoolMax: value.DB_POOL_MAX,

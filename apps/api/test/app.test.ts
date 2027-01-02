@@ -52,6 +52,20 @@ describe('health', () => {
     const response = await request(appWith({ query: async () => ({}) })).get('/healthz');
     assert.equal(response.status, 200);
     assert.equal(response.body.status, 'ok');
+    assert.equal(response.headers.etag, undefined);
+  });
+
+  it('still sets a request id when access logs are off', async () => {
+    const app = createApp({
+      db: { query: async () => ({}) },
+      logger: pino({ level: 'warn' }),
+      security: testSecurity,
+    });
+    const response = await request(app).get('/healthz');
+    assert.equal(response.status, 200);
+    const requestId = response.headers['x-request-id'];
+    assert.equal(typeof requestId, 'string');
+    assert.equal((requestId ?? '').length > 0, true);
   });
 
   it('returns ok from /readyz when the database answers', async () => {

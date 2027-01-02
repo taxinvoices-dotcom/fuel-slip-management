@@ -39,4 +39,18 @@ describe('totals range', () => {
     expect(rangeLabel('2026-12-01', '2026-12-01')).toBe('Tue 1 Dec');
     expect(rangeLabel('2026-11-30', '2026-12-06')).toBe('Mon 30 Nov to Sun 6 Dec');
   });
+
+  it('returns the same day label when the date is asked for again', () => {
+    expect(rangeLabel('2026-12-01', '2026-12-01')).toBe('Tue 1 Dec');
+    expect(rangeLabel('2026-12-01', '2026-12-01')).toBe('Tue 1 Dec');
+  });
+
+  it('clears the day label cache after two years of dates and still prints the label', () => {
+    const start = Date.UTC(2020, 0, 1);
+    for (let offset = 0; offset <= 800; offset += 1) {
+      const iso = new Date(start + offset * 86_400_000).toISOString().slice(0, 10);
+      expect(rangeLabel(iso, iso).length).toBeGreaterThan(0);
+    }
+    expect(rangeLabel('2020-01-01', '2020-01-01')).toBe('Wed 1 Jan');
+  });
 });

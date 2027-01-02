@@ -135,6 +135,6 @@ describe('performance seed arguments', () => {
     assert.match(PERF_SLIP_SQL, /generate_series/);
     assert.match(PERF_SLIP_SQL, /Africa\/Johannesburg/);
     assert.match(formatPerfSeedOutput(2000), /2000 slips across 200 drivers and 150 vehicles/);
-    assert.match(formatPerfSeedOutput(2000), /ANALYZE finished/);
+    assert.match(formatPerfSeedOutput(2000), /VACUUM finished/);
   });
 });
