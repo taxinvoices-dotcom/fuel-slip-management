@@ -3,13 +3,19 @@ import express, { type Express } from 'express';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { advanceTime, freezeTime, restoreTime } from './clock.ts';
+import { advanceTime, freezeTime, restoreTime, setTime } from './clock.ts';
 import {
+  clearSessionReadCache,
   createSessionStore,
   destroyAllSessionsForUser,
   enforceSessionLifetime,
   establishLoginSession,
+  SESSION_READ_CACHE_MS,
+  sessionContentsUnchanged,
   sessionMiddleware,
+  sessionWriteNeeded,
+  shouldRefreshLastSeen,
+  snapshotSession,
   type SessionSettings,
 } from '../src/modules/auth/session.ts';
 
@@ -73,6 +79,9 @@ describe('sessions', () => {
         return;
       }
       res.json(req.session.user);
+    });
+    app.get('/seen', (req, res) => {
+      res.json({ lastSeen: req.session.lastSeen ?? null });
     });
     app.post('/verify-mfa', (req, res) => {
       if (!req.session.user) {
@@ -157,6 +166,83 @@ describe('sessions', () => {
     const me = await agent.get('/me');
     expect(me.status).toBe(200);
     expect(me.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: false });
+  });
+
+  it('does not rewrite lastSeen on a request inside thirty seconds', async () => {
+    expect(shouldRefreshLastSeen(1_000, 30_999)).toBe(false);
+    expect(shouldRefreshLastSeen(1_000, 31_000)).toBe(true);
+    const driver = request.agent(app);
+    await driver.post('/login/driver');
+    const first = await driver.get('/seen');
+    expect(first.status).toBe(200);
+    clock.now += 5_000;
+    const second = await driver.get('/seen');
+    expect(second.body.lastSeen).toBe(first.body.lastSeen);
+    clock.now += 30_000;
+    const third = await driver.get('/seen');
+    expect(third.body.lastSeen).toBe(clock.now);
+  });
+
+  it('does not rewrite the session row when only the rolling cookie changed', async () => {
+    const same = {
+      cookie: { originalMaxAge: 1 },
+      user: { id: USER_ID, role: 'driver' as const, mfaVerified: false },
+      createdAt: 10,
+      lastSeen: 20,
+    };
+    expect(
+      sessionContentsUnchanged(same, {
+        ...same,
+        cookie: { originalMaxAge: 2 },
+      }),
+    ).toBe(true);
+    expect(sessionContentsUnchanged(same, { ...same, lastSeen: 21 })).toBe(false);
+    expect(sessionWriteNeeded(undefined, same)).toBe(true);
+    expect(
+      sessionWriteNeeded(same, {
+        ...same,
+        cookie: { originalMaxAge: 2 },
+      }),
+    ).toBe(false);
+    expect(sessionWriteNeeded(same, { ...same, lastSeen: 21 })).toBe(true);
+    const copied = snapshotSession(same);
+    copied.lastSeen = 99;
+    expect(same.lastSeen).toBe(20);
+    expect(copied.lastSeen).toBe(99);
+    expect(
+      sessionContentsUnchanged(same, {
+        ...same,
+        user: { ...same.user, mfaVerified: true },
+      }),
+    ).toBe(false);
+
+    const cookieUser = '44444444-4444-4444-8444-444444444444';
+    clock.now = Date.now();
+    const driver = request.agent(app);
+    await driver.post('/login/driver').set('x-user-id', cookieUser);
+    const before = await pool.query<{ xmin: string }>(
+      `SELECT xmin::text AS xmin FROM "session" WHERE sess->'user'->>'id' = $1`,
+      [cookieUser],
+    );
+    const seen = await driver.get('/seen');
+    expect(seen.status).toBe(200);
+    const afterCookie = await pool.query<{ xmin: string }>(
+      `SELECT xmin::text AS xmin FROM "session" WHERE sess->'user'->>'id' = $1`,
+      [cookieUser],
+    );
+    expect(afterCookie.rows[0]?.xmin).toBe(before.rows[0]?.xmin);
+    // WHY: the later idle test moves Date and then copies it onto clock.now. Adding only
+    // to clock.now would leave Date behind, and thirty-one minutes would no longer pass
+    // the staff idle window.
+    advanceTime(30_000);
+    clock.now = Date.now();
+    const refreshed = await driver.get('/seen');
+    expect(refreshed.body.lastSeen).toBe(clock.now);
+    const afterSeen = await pool.query<{ xmin: string }>(
+      `SELECT xmin::text AS xmin FROM "session" WHERE sess->'user'->>'id' = $1`,
+      [cookieUser],
+    );
+    expect(afterSeen.rows[0]?.xmin).not.toBe(before.rows[0]?.xmin);
   });
 
   it('rejects an idle staff session and keeps a driver inside twelve hours', async () => {
@@ -261,6 +347,109 @@ describe('sessions', () => {
     expect(verified.status).toBe(204);
     releaseHold?.();
     await heldDone;
+    const me = await request(app).get('/me').set('Cookie', cookie);
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: true });
+  });
+
+  it('reads a session row changed by SQL as soon as the read cache is cleared', async () => {
+    const store = createSessionStore(pool, { cacheReads: true });
+    const cached = express();
+    cached.use(express.json());
+    cached.use(sessionMiddleware(store, settings));
+    cached.use(enforceSessionLifetime(settings, () => clock.now));
+    cached.post('/login/finance', async (req, res) => {
+      await establishLoginSession(
+        req,
+        { id: USER_ID, role: 'finance', mfaVerified: false },
+        clock.now,
+      );
+      res.status(204).end();
+    });
+    cached.get('/me', (req, res) => {
+      if (!req.session.user) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+      res.json(req.session.user);
+    });
+    try {
+      const loggedIn = await request(cached).post('/login/finance');
+      const cookie = cookieHeader(loggedIn.headers['set-cookie']);
+      const before = await request(cached).get('/me').set('Cookie', cookie);
+      expect(before.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: false });
+      await pool.query(
+        `UPDATE "session"
+         SET sess = jsonb_set(sess::jsonb, '{user,mfaVerified}', 'true'::jsonb)::json
+         WHERE sess->'user'->>'id' = $1`,
+        [USER_ID],
+      );
+      const cachedRead = await request(cached).get('/me').set('Cookie', cookie);
+      expect(cachedRead.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: false });
+      clearSessionReadCache();
+      const fresh = await request(cached).get('/me').set('Cookie', cookie);
+      expect(fresh.status).toBe(200);
+      expect(fresh.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: true });
+    } finally {
+      store.close();
+      clearSessionReadCache();
+    }
+  });
+
+  it('reads a session row changed by SQL after the read cache expires', async () => {
+    // WHY: later idle tests copy Date onto clock.now. Putting Date back to the start of
+    // the file would leave clock.now hours ahead, and a staff session would look fresh.
+    const frozen = new Date(Date.now()).toISOString();
+    const store = createSessionStore(pool, { cacheReads: true });
+    const cached = express();
+    cached.use(express.json());
+    cached.use(sessionMiddleware(store, settings));
+    cached.use(enforceSessionLifetime(settings, () => clock.now));
+    cached.post('/login/finance', async (req, res) => {
+      await establishLoginSession(
+        req,
+        { id: USER_ID, role: 'finance', mfaVerified: false },
+        clock.now,
+      );
+      res.status(204).end();
+    });
+    cached.get('/me', (req, res) => {
+      if (!req.session.user) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+      res.json(req.session.user);
+    });
+    try {
+      const loggedIn = await request(cached).post('/login/finance');
+      const cookie = cookieHeader(loggedIn.headers['set-cookie']);
+      await request(cached).get('/me').set('Cookie', cookie);
+      await pool.query(
+        `UPDATE "session"
+         SET sess = jsonb_set(sess::jsonb, '{user,mfaVerified}', 'true'::jsonb)::json
+         WHERE sess->'user'->>'id' = $1`,
+        [USER_ID],
+      );
+      advanceTime(SESSION_READ_CACHE_MS);
+      const fresh = await request(cached).get('/me').set('Cookie', cookie);
+      expect(fresh.status).toBe(200);
+      expect(fresh.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: true });
+    } finally {
+      store.close();
+      clearSessionReadCache();
+      setTime(frozen);
+    }
+  });
+
+  it('sees a session row changed by SQL when the read cache is off', async () => {
+    const loggedIn = await request(app).post('/login/finance');
+    const cookie = cookieHeader(loggedIn.headers['set-cookie']);
+    await pool.query(
+      `UPDATE "session"
+       SET sess = jsonb_set(sess::jsonb, '{user,mfaVerified}', 'true'::jsonb)::json
+       WHERE sess->'user'->>'id' = $1`,
+      [USER_ID],
+    );
     const me = await request(app).get('/me').set('Cookie', cookie);
     expect(me.status).toBe(200);
     expect(me.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: true });

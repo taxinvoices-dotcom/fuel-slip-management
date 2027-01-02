@@ -99,7 +99,21 @@ export function noteImageQueueRejected(): void {
  * label would create one series per slip. Verb plus table stays bounded by the queries
  * the process actually runs.
  */
+const QUERY_NAME_CACHE_MAX = 200;
+const queryNames = new Map<string, string>();
+
+/**
+ * WHY: the hot finance statements are the same text on every poll. Naming them with five
+ * regular expressions on each call spends CPU that should answer the next reader. The cache
+ * key is the SQL text, which does not include bound values. The map is cleared when it
+ * grows past the statements this process actually runs, so a one-off query cannot keep
+ * growing the metric labels.
+ */
 export function queryName(sql: string): string {
+  const cached = queryNames.get(sql);
+  if (cached !== undefined) {
+    return cached;
+  }
   const compact = sql
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/--.*$/gm, ' ')
@@ -111,7 +125,12 @@ export function queryName(sql: string): string {
   const verb = compact.match(/^(select|insert|update|delete|with)/)?.[1] ?? 'query';
   const table =
     compact.match(/\b(?:from|into|update|table)\s+([a-z_][a-z0-9_]*)/)?.[1] ?? 'unknown';
-  return `${verb}_${table}`;
+  const name = `${verb}_${table}`;
+  if (queryNames.size >= QUERY_NAME_CACHE_MAX) {
+    queryNames.clear();
+  }
+  queryNames.set(sql, name);
+  return name;
 }
 
 export function observeDbQuery(sql: string, seconds: number): void {

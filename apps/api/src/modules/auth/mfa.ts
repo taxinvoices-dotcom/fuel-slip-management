@@ -21,6 +21,7 @@ import {
 } from './account.ts';
 import { retryAfterSeconds } from './lockout.ts';
 import { hashPassword, verifyPassword } from './password.ts';
+import { clearSessionReadCache } from './session.ts';
 import { decryptTotpSecret, encryptTotpSecret } from './totp-secret.ts';
 
 const ISSUER = 'Fuel Slips';
@@ -556,6 +557,10 @@ export function mountMfaRoutes(router: Router, deps: MfaRouterDeps): void {
             req: auditRequestFromTrail(trail),
           });
         });
+        // WHY: the session delete is not visible to other requests until the commit. Clearing
+        // the read cache before that lets a request load the old row and cache it again.
+        // Clearing after the commit makes the next request read the missing row.
+        clearSessionReadCache();
         res.status(204).end();
       })
       .catch(next);

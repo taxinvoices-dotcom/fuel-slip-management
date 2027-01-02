@@ -138,13 +138,13 @@ function assertSlipCount(slipCount: number): void {
 }
 
 /**
- * WHY: the command reports how many slips landed and that ANALYZE ran. It does not
+ * WHY: the command reports how many slips landed and that VACUUM ran. It does not
  * print the performance-driver emails. Those accounts are not for signing in.
  */
 export function formatPerfSeedOutput(slipCount: number): string {
   const drivers = PERF_DRIVER_COUNT.toString();
   const vehicles = PERF_VEHICLE_COUNT.toString();
-  return `Performance seed loaded ${slipCount.toString()} slips across ${drivers} drivers and ${vehicles} vehicles.\nANALYZE finished.\n`;
+  return `Performance seed loaded ${slipCount.toString()} slips across ${drivers} drivers and ${vehicles} vehicles.\nVACUUM finished.\n`;
 }
 
 /**
@@ -171,8 +171,10 @@ async function alreadySeeded(client: PoolClient): Promise<boolean> {
  * One Argon2 hash is stored on every performance driver. Repeating the hash 200 times
  * would make this speed test slower than the queries it exists to measure, and nobody
  * signs in as these accounts. The slip insert is one INSERT ... SELECT so the count
- * stays in the database. ANALYZE runs after commit so the planner sees the rows that
- * were kept. A second run stops so the table does not silently double.
+ * stays in the database. VACUUM (ANALYZE) runs after commit so the planner sees the rows
+ * that were kept and the visibility map lets totals stay on the covering index. ANALYZE
+ * alone leaves every totals scan fetching the heap. A second run stops so the table does
+ * not silently double.
  */
 export async function seedPerf(pool: Pool, slipCount: number): Promise<{ slipCount: number }> {
   assertSeedAllowed(process.env.NODE_ENV);
@@ -212,7 +214,7 @@ export async function seedPerf(pool: Pool, slipCount: number): Promise<{ slipCou
   });
   const client = await pool.connect();
   try {
-    await client.query('ANALYZE');
+    await client.query('VACUUM (ANALYZE)');
   } finally {
     client.release();
   }

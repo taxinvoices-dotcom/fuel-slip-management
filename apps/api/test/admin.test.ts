@@ -9,7 +9,11 @@ import { TEST_APP_ORIGIN, testSecurity, unusedPhotoStorage } from './app-securit
 import { mountRoutes } from '../src/mount-routes.ts';
 import { verifyPassword } from '../src/modules/auth/password.ts';
 import { hashPassword } from '../src/modules/auth/password.ts';
-import { createSession, type SessionSettings } from '../src/modules/auth/session.ts';
+import {
+  clearSessionReadCache,
+  createSession,
+  type SessionSettings,
+} from '../src/modules/auth/session.ts';
 
 const PASSWORD = 'dev-fuel-slip';
 const TOTP_KEY = Buffer.from('BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=', 'base64');
@@ -385,5 +389,37 @@ describe('admin users and vehicles', () => {
     expect(missingDisable.status).toBe(404);
     const badDisable = await adminAgent.post('/api/admin/users/not-a-uuid/disable').send({});
     expect(badDisable.status).toBe(400);
+  });
+
+  it('refuses the next driver request after disable when session reads are cached', async () => {
+    const sessions = createSession(pool, settings, { cacheReads: true });
+    const cachedApp = createApp({
+      db: pool,
+      logger: pino({ level: 'silent' }),
+      security: testSecurity,
+      session: sessions.handle,
+      mount: (expressApp) => {
+        mountRoutes(expressApp, { db: pool, totpKey: TOTP_KEY, storage: unusedPhotoStorage });
+      },
+    });
+    const admin = request.agent(cachedApp).set('Origin', TEST_APP_ORIGIN);
+    const driver = request.agent(cachedApp).set('Origin', TEST_APP_ORIGIN);
+    try {
+      expect((await login(admin, 'admin.one@example.com', '203.0.113.52')).status).toBe(200);
+      await markMfaVerified(adminA);
+      // WHY: the SQL flag write is hidden while the unverified session is still cached.
+      clearSessionReadCache();
+      expect((await login(driver, 'driver.one@example.com', '203.0.113.53')).status).toBe(200);
+      expect((await driver.get('/api/auth/me')).status).toBe(200);
+      const disabled = await admin.post(`/api/admin/users/${driverId}/disable`).send({});
+      expect(disabled.status).toBe(204);
+      const next = await driver.get('/api/auth/me');
+      expect(next.status).toBe(401);
+      expect(next.body.error.code).toBe('UNAUTHENTICATED');
+    } finally {
+      sessions.close();
+      clearSessionReadCache();
+      await adminAgent.post(`/api/admin/users/${driverId}/enable`).send({});
+    }
   });
 });

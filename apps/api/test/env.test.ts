@@ -28,6 +28,7 @@ describe('parseEnv', () => {
     assert.equal(config.weekStartsOn, 1);
     assert.equal(config.retentionYears, 5);
     assert.equal(config.timeZone, 'Africa/Johannesburg');
+    assert.equal(config.logLevel, 'debug');
     assert.equal(config.session.cookieName, 'fsid');
     assert.equal(config.session.secureCookie, false);
     assert.equal(config.session.driverIdleMs, 12 * 60 * 60 * 1000);
@@ -40,6 +41,8 @@ describe('parseEnv', () => {
     );
     assert.equal(Buffer.from(config.totpEncryptionKey, 'base64').length, 32);
     const production = parseEnv({ ...validEnv, NODE_ENV: 'production' });
+    assert.equal(production.logLevel, 'info');
+    assert.equal(parseEnv({ ...validEnv, LOG_LEVEL: 'warn' }).logLevel, 'warn');
     assert.equal(production.session.cookieName, '__Host-fsid');
     assert.equal(production.session.secureCookie, true);
     assert.throws(() => {
@@ -115,6 +118,19 @@ describe('parseEnv', () => {
         assert.ok(error instanceof EnvError);
         assert.ok(error.names.includes('METRICS_TOKEN'));
         assert.equal(error.message.includes(token), false);
+        return true;
+      },
+    );
+  });
+
+  it('names a bad log level and does not include the rejected value', () => {
+    const level = 'verbose';
+    assert.throws(
+      () => parseEnv({ ...validEnv, LOG_LEVEL: level }),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvError);
+        assert.ok(error.names.includes('LOG_LEVEL'));
+        assert.equal(error.message.includes(level), false);
         return true;
       },
     );

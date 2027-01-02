@@ -41,6 +41,68 @@ type SessionStore = session.Store & {
 
 const DESTROYED_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** A session row may be reused for this long. A delete is visible on the next request after it. */
+export const SESSION_READ_CACHE_MS = 1_000;
+const SESSION_READ_CACHE_MAX = 2_000;
+
+export type SessionStoreOptions = {
+  cacheReads?: boolean;
+};
+
+type CachedSessionRead = {
+  expiresAt: number;
+  sess: session.SessionData;
+};
+
+const sessionReads = new Map<string, CachedSessionRead>();
+
+/**
+ * WHY: disabling a person, resetting a password, or clearing an authenticator deletes the
+ * session rows. A one-second read cache must not keep that person signed in after the delete.
+ * The next request reads the database again.
+ */
+export function clearSessionReadCache(): void {
+  sessionReads.clear();
+}
+
+/**
+ * WHY: API tests mark the authenticator flag with SQL, and a cached unverified copy would
+ * refuse the next finance request. Production keeps the one-second cache so a finance poll
+ * does not read the session row on every request. An explicit flag still lets a test turn
+ * the cache on and prove that a cleared cache sees the SQL write.
+ */
+function sessionReadCacheEnabled(options: SessionStoreOptions = {}): boolean {
+  if (options.cacheReads !== undefined) {
+    return options.cacheReads;
+  }
+  return process.env.NODE_ENV !== 'test';
+}
+
+function cachedSession(sid: string, now = Date.now()): session.SessionData | undefined {
+  const hit = sessionReads.get(sid);
+  if (hit === undefined) {
+    return undefined;
+  }
+  if (hit.expiresAt <= now) {
+    sessionReads.delete(sid);
+    return undefined;
+  }
+  return JSON.parse(JSON.stringify(hit.sess)) as session.SessionData;
+}
+
+function rememberSessionRead(sid: string, sess: session.SessionData, now = Date.now()): void {
+  if (sessionReads.size >= SESSION_READ_CACHE_MAX && !sessionReads.has(sid)) {
+    const oldest = sessionReads.keys().next().value;
+    if (oldest !== undefined) {
+      sessionReads.delete(oldest);
+    }
+  }
+  sessionReads.set(sid, {
+    expiresAt: now + SESSION_READ_CACHE_MS,
+    sess: JSON.parse(JSON.stringify(sess)) as session.SessionData,
+  });
+}
+
 export function sessionCookie(settings: SessionSettings): {
   name: string;
   cookie: session.CookieOptions;
@@ -79,7 +141,7 @@ export function sessionCookie(settings: SessionSettings): {
  * deletes rows whose cookie expiry has passed. The middleware still rejects an idle session
  * immediately. Fifteen minutes is cleanup, not the idle limit.
  */
-export function createSessionStore(pool: Pool): SessionStore {
+export function createSessionStore(pool: Pool, options: SessionStoreOptions = {}): SessionStore {
   const PgStore = connectPgSimple(session);
   const inner = new PgStore({
     pool,
@@ -87,7 +149,7 @@ export function createSessionStore(pool: Pool): SessionStore {
     createTableIfMissing: false,
     pruneSessionInterval: PRUNE_INTERVAL_SECONDS,
   });
-  return guardSessionStore(inner, pool);
+  return guardSessionStore(inner, pool, sessionReadCacheEnabled(options));
 }
 
 /**
@@ -96,9 +158,29 @@ export function createSessionStore(pool: Pool): SessionStore {
  * cookie. A finance poll could then replace a driver who signed in on the same phone.
  * Remembering the destroyed id makes that late write a no-op.
  */
-function guardSessionStore(inner: session.Store & { close: () => void }, pool: Pool): SessionStore {
+function guardSessionStore(
+  inner: session.Store & { close: () => void },
+  pool: Pool,
+  cacheReads: boolean,
+): SessionStore {
   const destroyed = new Map<string, number>();
   const loaded = new Set<string>();
+  // WHY: a finance poll saves the session on every response. Remembering the copy this
+  // process just loaded lets an unchanged save skip a second SELECT. The map is capped so
+  // a long-lived process cannot keep every old session id. A delete still reads the database
+  // on the next request, because this map is not used for get.
+  const loadedSessions = new Map<string, session.SessionData>();
+  const loadedSessionMax = 2_000;
+
+  function rememberLoaded(sid: string, sess: session.SessionData): void {
+    if (loadedSessions.size >= loadedSessionMax && !loadedSessions.has(sid)) {
+      const oldest = loadedSessions.keys().next().value;
+      if (oldest !== undefined) {
+        loadedSessions.delete(oldest);
+      }
+    }
+    loadedSessions.set(sid, snapshotSession(sess));
+  }
 
   function remember(sid: string): void {
     destroyed.set(sid, Date.now() + DESTROYED_SESSION_TTL_MS);
@@ -118,21 +200,40 @@ function guardSessionStore(inner: session.Store & { close: () => void }, pool: P
 
   const read = inner.get.bind(inner);
   const remove = inner.destroy.bind(inner);
-  const refresh = inner.touch?.bind(inner);
   inner.get = (sid, callback) => {
     if (wasDestroyed(sid)) {
       callback(null, null);
       return;
     }
+    if (cacheReads) {
+      const cached = cachedSession(sid);
+      if (cached !== undefined) {
+        loaded.add(sid);
+        rememberLoaded(sid, cached);
+        callback(null, cached);
+        return;
+      }
+    }
     read(sid, (error, sess) => {
       if (!error && sess) {
         loaded.add(sid);
+        rememberLoaded(sid, sess);
+        if (cacheReads) {
+          rememberSessionRead(sid, sess);
+        }
       }
       callback(error, sess);
     });
   };
   inner.set = (sid, sess, callback) => {
     if (wasDestroyed(sid)) {
+      callback?.(null);
+      return;
+    }
+    // WHY: rolling saves the cookie on every response. When the account and lastSeen match
+    // the copy loaded for this id, the row does not need another read. A changed lastSeen
+    // or authenticator flag still takes the locked write.
+    if (!sessionWriteNeeded(loadedSessions.get(sid), sess)) {
       callback?.(null);
       return;
     }
@@ -143,7 +244,13 @@ function guardSessionStore(inner: session.Store & { close: () => void }, pool: P
     // mfaVerified false, and the authenticator save can land before this write, which
     // would put the unverified copy back.
     void writeGuardedSession(pool, sid, sess, loaded, wasDestroyed).then(
-      () => {
+      (saved) => {
+        if (saved) {
+          rememberLoaded(sid, saved);
+          if (cacheReads) {
+            rememberSessionRead(sid, saved);
+          }
+        }
         callback?.(null);
       },
       (error: unknown) => {
@@ -154,15 +261,17 @@ function guardSessionStore(inner: session.Store & { close: () => void }, pool: P
   inner.destroy = (sid, callback?: (error?: unknown) => void) => {
     remember(sid);
     loaded.delete(sid);
+    loadedSessions.delete(sid);
+    sessionReads.delete(sid);
     remove(sid, callback);
   };
-  inner.touch = (sid, sess, callback?: (error?: unknown) => void) => {
+  inner.touch = (sid, _sess, callback?: (error?: unknown) => void) => {
+    // WHY: rolling calls touch on every response, and the Postgres store answers with
+    // UPDATE expire. That write lands on every upload even when lastSeen did not change.
+    // The browser cookie still rolls. The row expiry moves when lastSeen is saved, at most
+    // every thirty seconds, which is far inside the fifteen-minute prune.
     if (wasDestroyed(sid)) {
       callback?.();
-      return;
-    }
-    if (refresh) {
-      refresh(sid, sess, callback);
       return;
     }
     callback?.();
@@ -180,7 +289,27 @@ async function writeGuardedSession(
   sess: session.SessionData,
   loaded: Set<string>,
   wasDestroyed: (sid: string) => boolean,
-): Promise<void> {
+): Promise<session.SessionData | undefined> {
+  // WHY: a rolling cookie used to open a transaction and lock the session row on every
+  // upload. The unlocked read is enough when the account and lastSeen are unchanged.
+  // A write still takes the lock, so an authenticator save cannot land between the read
+  // and the update.
+  if (wasDestroyed(sid)) {
+    return undefined;
+  }
+  const preview = await pool.query<{ sess: session.SessionData }>(
+    `SELECT sess FROM "session" WHERE sid = $1`,
+    [sid],
+  );
+  const previewExisting = readStoredSession(preview.rows[0]?.sess);
+  if (!previewExisting && loaded.has(sid)) {
+    return undefined;
+  }
+  const previewNext = keepAcceptedAuthenticator(previewExisting, sess);
+  if (previewExisting && sessionContentsUnchanged(previewExisting, previewNext)) {
+    return previewExisting;
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -192,14 +321,21 @@ async function writeGuardedSession(
     );
     if (wasDestroyed(sid)) {
       await client.query('ROLLBACK');
-      return;
+      return undefined;
     }
     const existing = readStoredSession(current.rows[0]?.sess);
     if (!existing && loaded.has(sid)) {
       await client.query('ROLLBACK');
-      return;
+      return undefined;
     }
     const next = keepAcceptedAuthenticator(existing, sess);
+    // WHY: the unlocked read can race with another save. Checking again under the lock
+    // skips a write that became a cookie-only change, and still stores lastSeen or the
+    // authenticator flag when that is what changed.
+    if (existing && sessionContentsUnchanged(existing, next)) {
+      await client.query('ROLLBACK');
+      return existing;
+    }
     await client.query(
       `INSERT INTO "session" (sid, sess, expire)
        VALUES ($1, $2::json, to_timestamp($3))
@@ -208,6 +344,7 @@ async function writeGuardedSession(
     );
     await client.query('COMMIT');
     loaded.add(sid);
+    return next;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -338,6 +475,71 @@ export function sessionMiddleware(store: SessionStore, settings: SessionSettings
   };
 }
 
+/** lastSeen is written at most this often. The idle windows are minutes and hours. */
+export const LAST_SEEN_REFRESH_MS = 30_000;
+
+/**
+ * WHY: every request used to write lastSeen, and each upload then locked the session row
+ * before the photo work started. Thirty seconds is far inside the staff idle window of
+ * thirty minutes, so a phone that is still sending slips stays signed in. A stolen cookie
+ * can stay usable for at most that extra half minute after the idle limit.
+ */
+export function shouldRefreshLastSeen(lastSeen: number, now: number): boolean {
+  return now - lastSeen >= LAST_SEEN_REFRESH_MS;
+}
+
+/**
+ * WHY: the stored session and the copy express-session wants to save can differ only in
+ * the cookie expiry. Comparing the account, createdAt, and lastSeen decides whether the
+ * row itself changed. A mismatch on any of those has to be written, or a later request
+ * would read the old idle time or the unverified authenticator flag.
+ */
+export function sessionContentsUnchanged(
+  existing: session.SessionData,
+  incoming: session.SessionData,
+): boolean {
+  return (
+    existing.createdAt === incoming.createdAt &&
+    existing.lastSeen === incoming.lastSeen &&
+    existing.user?.id === incoming.user?.id &&
+    existing.user?.role === incoming.user?.role &&
+    existing.user?.mfaVerified === incoming.user?.mfaVerified
+  );
+}
+
+/**
+ * WHY: the rolling cookie asks the store to save on every response. A save is required when
+ * this process has not loaded the row, or when lastSeen, the account, or the authenticator
+ * flag changed. Skipping the other saves avoids a session SELECT on every finance poll.
+ * A missing loaded copy still writes, so a new login is not left only in memory.
+ */
+export function sessionWriteNeeded(
+  loaded: session.SessionData | undefined,
+  incoming: session.SessionData,
+): boolean {
+  if (loaded === undefined) {
+    return true;
+  }
+  return !sessionContentsUnchanged(loaded, incoming);
+}
+
+/**
+ * WHY: express-session mutates the object it loaded. The remembered copy has to be separate,
+ * or a later lastSeen change would look unchanged and the idle clock would not be saved.
+ * Only the fields the write check compares are copied. A full JSON clone on every poll
+ * would spend the CPU this skip is meant to save.
+ */
+export function snapshotSession(sess: session.SessionData): session.SessionData {
+  return {
+    cookie: { originalMaxAge: sess.cookie.originalMaxAge ?? null },
+    createdAt: sess.createdAt,
+    lastSeen: sess.lastSeen,
+    user: sess.user
+      ? { id: sess.user.id, role: sess.user.role, mfaVerified: sess.user.mfaVerified }
+      : undefined,
+  };
+}
+
 /**
  * WHY: finance and admin see every slip, so they share the short window. Only a driver gets
  * the long one. Any other role uses the short window.
@@ -387,7 +589,9 @@ export function enforceSessionLifetime(
       });
       return;
     }
-    req.session.lastSeen = clock;
+    if (shouldRefreshLastSeen(lastSeen, clock)) {
+      req.session.lastSeen = clock;
+    }
     next();
   };
 }
@@ -443,8 +647,9 @@ export async function establishLoginSession(
 export function createSession(
   pool: Pool,
   settings: SessionSettings,
+  options: SessionStoreOptions = {},
 ): { handle: RequestHandler; close: () => void } {
-  const store = createSessionStore(pool);
+  const store = createSessionStore(pool, options);
   const attached = sessionMiddleware(store, settings);
   const lifetime = enforceSessionLifetime(settings);
   return {
@@ -473,6 +678,7 @@ export async function destroyAllSessionsForUser(
   userId: string,
 ): Promise<void> {
   await db.query(`DELETE FROM "session" WHERE sess->'user'->>'id' = $1`, [userId]);
+  clearSessionReadCache();
 }
 
 /**
@@ -489,4 +695,5 @@ export async function destroyOtherSessionsForUser(
     userId,
     keepSessionId,
   ]);
+  clearSessionReadCache();
 }

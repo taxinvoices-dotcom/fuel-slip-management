@@ -230,4 +230,64 @@ describe('rate limits', () => {
       .set('Content-Type', 'multipart/form-data; boundary=x');
     assert.equal(other.status, 404);
   });
+
+  it('honours a raised upload ceiling from the load overlay', async () => {
+    const app = createApp({
+      db: { query: async () => ({}) },
+      logger,
+      security: testSecurity,
+      rateLimits: { uploadPerWindow: 2 },
+      session: session({
+        secret: 'test-only-session-secret-change-me-32ch',
+        resave: false,
+        saveUninitialized: false,
+      }),
+      mount: (mounted) => {
+        mounted.post('/test/as/:id', (req, res) => {
+          const id = req.params.id;
+          if (id === undefined) {
+            res.status(400).end();
+            return;
+          }
+          req.session.user = { id, role: 'driver', mfaVerified: true };
+          res.status(204).end();
+        });
+      },
+    });
+    const agent = request.agent(app);
+    assert.equal(
+      (
+        await agent
+          .post('/test/as/user-load')
+          .set('Origin', TEST_APP_ORIGIN)
+          .set('Content-Type', 'application/json')
+          .send({})
+      ).status,
+      204,
+    );
+    assert.equal(
+      (
+        await agent
+          .post('/api/slips')
+          .set('Origin', TEST_APP_ORIGIN)
+          .set('Content-Type', 'multipart/form-data; boundary=x')
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await agent
+          .post('/api/slips')
+          .set('Origin', TEST_APP_ORIGIN)
+          .set('Content-Type', 'multipart/form-data; boundary=x')
+      ).status,
+      404,
+    );
+    const blocked = await agent
+      .post('/api/slips')
+      .set('Origin', TEST_APP_ORIGIN)
+      .set('Content-Type', 'multipart/form-data; boundary=x');
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error.code, 'RATE_LIMITED');
+  });
 });

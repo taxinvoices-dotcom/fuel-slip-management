@@ -3,7 +3,7 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { withTransaction } from '../../db/tx.ts';
 import type { AuditTrail } from '../auth/account.ts';
 import { hashPassword } from '../auth/password.ts';
-import { destroyAllSessionsForUser } from '../auth/session.ts';
+import { clearSessionReadCache, destroyAllSessionsForUser } from '../auth/session.ts';
 import { writeChangeAudit, type AuditSnapshot } from './audit.ts';
 import { generateOneTimePassword } from './password.ts';
 import { blockAdminRemoval, likePattern, type RemovalBlock } from './rules.ts';
@@ -250,7 +250,7 @@ export async function updateManagedUser(
   input: { name?: string; phone?: string | null; role?: UserRole },
   trail: AuditTrail,
 ): Promise<ManagedUser | Conflict | 'NOT_FOUND'> {
-  return withTransaction(db, async (client) => {
+  const saved = await withTransaction(db, async (client) => {
     const current = await lockUser(client, userId);
     if (!current) {
       return 'NOT_FOUND';
@@ -291,6 +291,12 @@ export async function updateManagedUser(
     });
     return withoutCreatedAt(saved);
   });
+  // WHY: the session delete clears the read cache before the commit. A request that lands
+  // in that gap can load the old row and cache it again. After the commit, that copy would
+  // keep the old role signed in for a second. Clearing again makes the next request read
+  // the missing row.
+  clearSessionReadCache();
+  return saved;
 }
 
 /**
@@ -305,7 +311,7 @@ export async function setUserActive(
   active: boolean,
   trail: AuditTrail,
 ): Promise<'OK' | 'NOT_FOUND' | Conflict> {
-  return withTransaction(db, async (client) => {
+  const result = await withTransaction(db, async (client) => {
     const current = await lockUser(client, userId);
     if (!current) {
       return 'NOT_FOUND';
@@ -341,6 +347,12 @@ export async function setUserActive(
     });
     return 'OK';
   });
+  // WHY: the session delete clears the read cache before the commit. A request that lands
+  // in that gap can load the old row and cache it again. After the commit, that copy would
+  // keep a disabled driver signed in for a second. Clearing again makes the next request
+  // read the missing row.
+  clearSessionReadCache();
+  return result;
 }
 
 /**
@@ -393,6 +405,11 @@ export async function resetManagedPassword(
   if (saved === 'NOT_FOUND') {
     return 'NOT_FOUND';
   }
+  // WHY: the session delete clears the read cache before the commit. A request that lands
+  // in that gap can load the old row and cache it again. After the commit, that copy would
+  // keep the old password session alive for a second. Clearing again makes the next request
+  // read the missing row.
+  clearSessionReadCache();
   return { password };
 }
 
@@ -407,7 +424,7 @@ export async function resetManagedMfa(
   userId: string,
   trail: AuditTrail,
 ): Promise<'OK' | 'NOT_FOUND'> {
-  return withTransaction(db, async (client) => {
+  const result = await withTransaction(db, async (client) => {
     const current = await lockUser(client, userId);
     if (!current) {
       return 'NOT_FOUND';
@@ -437,4 +454,10 @@ export async function resetManagedMfa(
     });
     return 'OK';
   });
+  // WHY: the session delete clears the read cache before the commit. A request that lands
+  // in that gap can load the old row and cache it again. After the commit, that copy would
+  // keep a session that already passed the old authenticator. Clearing again makes the next
+  // request read the missing row.
+  clearSessionReadCache();
+  return result;
 }

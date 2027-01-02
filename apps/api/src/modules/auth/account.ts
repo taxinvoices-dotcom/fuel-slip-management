@@ -4,6 +4,7 @@ import { withTransaction } from '../../db/tx.ts';
 import type { AuditAction } from '../audit/actions.ts';
 import { auditRequestFromTrail, record } from '../audit/record.ts';
 import { lockDurationMs } from './lockout.ts';
+import { clearSessionReadCache } from './session.ts';
 
 export const INVALID_LOGIN_MESSAGE = 'Email or password is incorrect. Check both and try again.';
 
@@ -287,6 +288,12 @@ export async function recordPasswordChange(
       user.id,
       keepSessionId,
     ]);
+    clearSessionReadCache();
     await insertAudit(client, 'password_changed', user, trail);
   });
+  // WHY: the session delete clears the read cache before the commit. A request that lands
+  // in that gap can load the old row and cache it again. After the commit, that copy would
+  // keep the other phone signed in for a second. Clearing again makes the next request
+  // read the missing row.
+  clearSessionReadCache();
 }

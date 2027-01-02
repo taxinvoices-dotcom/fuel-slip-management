@@ -103,6 +103,34 @@ export function createPool(
 }
 
 /**
+ * WHY: the pool opens connections on demand. One hundred finance logins then open dozens
+ * of connections together, and a connect that misses DB_CONNECTION_TIMEOUT_MS becomes a
+ * 500. Opening the pool before listen makes those logins reuse idle connections. A failed
+ * warm still releases every client that did connect, so a down database cannot leak the pool.
+ */
+export async function warmPool(pool: Pool, count: number): Promise<number> {
+  const size = Math.max(1, Math.min(count, pool.options.max ?? count));
+  const settled = await Promise.allSettled(Array.from({ length: size }, () => pool.connect()));
+  const clients = settled.flatMap((result) =>
+    result.status === 'fulfilled' ? [result.value] : [],
+  );
+  try {
+    const failed = settled.find((result) => result.status === 'rejected');
+    if (failed && failed.status === 'rejected') {
+      throw failed.reason instanceof Error
+        ? failed.reason
+        : new Error('The database pool could not be warmed.');
+    }
+    await Promise.all(clients.map((client) => client.query('SELECT 1')));
+    return clients.length;
+  } finally {
+    for (const client of clients) {
+      client.release();
+    }
+  }
+}
+
+/**
  * WHY: duration is logged for every statement, and a warning is the one a person should see.
  * The parameter values are never included. A logged amount or email would sit in the log store
  * after the request is gone. A statement over 200 ms is the one that will hurt a driver on 4G.

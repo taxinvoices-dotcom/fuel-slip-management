@@ -93,3 +93,36 @@ Worked example for 2 API instances and 1 worker, at the default of 10:
 `(2 × 10) + 10 + 5 = 35`
 
 35 is below the 100 connections this database allows. Adding an API instance, or raising `DB_POOL_MAX`, has to be checked against the same sum before it is deployed.
+
+## Load run
+
+Fill this in after a full run on the 500,000-slip database. Leave a cell blank until that run has finished. Do not copy a number from a smoke job into this table.
+
+| Field                        | Value                          |
+| ---------------------------- | ------------------------------ |
+| Date                         | 2027-01-02                     |
+| Machine                      | Windows laptop, Docker Desktop |
+| Read p95                     | 187.14 ms                      |
+| Read error rate              | 0.00%                          |
+| Upload p95                   | 872.77 ms                      |
+| Upload error rate            | 0.00%                          |
+| Slips created                | 11821                          |
+| Duplicate idempotency groups | 0                              |
+
+The sustained read target is p95 under 300 ms and an error rate under 0.1%. The upload target is p95 under 2 seconds on a fast network. The PRD 10 second figure includes a poor mobile network and belongs to the field check.
+
+Commands, in order:
+
+1. `docker compose up -d`
+2. `npm run db:migrate`
+3. `npm run db:seed`
+4. `npm run db:seed:perf -- 500000` (skip this if the performance set is already loaded; leave those rows in place)
+5. `VACUUM (ANALYZE)` on `fuel_slips`. `seed-perf` and `load:setup` both run that vacuum. `ANALYZE` alone leaves the visibility map empty.
+6. Start the API with `docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --wait api`. The load overlay runs two API workers with `DB_POOL_MAX` 30 each.
+7. `npm run load:setup`
+8. Run `tests/load/read.js` and `tests/load/upload.js` with k6
+9. `npm run load:verify`
+
+The load scripts refuse a URL or database address that contains `prod` or `production`, and they refuse `NODE_ENV=production`.
+
+`tests/load/results` holds the k6 summaries for the machine that ran them. Those files are not committed.

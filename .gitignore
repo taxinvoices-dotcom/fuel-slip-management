@@ -32,3 +32,11 @@ apps/api/test/.containers.json
 # WHY: Stryker writes a sandbox and a report for each mutation run.
 .stryker-tmp/
 reports/
+
+# WHY: k6 summaries are large and stale after the next run. The folder stays, the files do not.
+tests/load/results/*
+!tests/load/results/.gitkeep
+!tests/load/results/README.md
+
+# WHY: load setup writes authenticator secrets, known amounts, and the 1 MB photo here.
+tests/load/.generated/

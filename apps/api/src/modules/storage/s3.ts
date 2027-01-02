@@ -110,6 +110,13 @@ export function createPhotoStorage(config: PhotoBucketConfig): PhotoStorage {
 }
 
 /**
+ * WHY: the SDK adds a CRC32 to every put unless this is WHEN_REQUIRED. That extra
+ * checksum runs on the same cores as the jpeg encode, and MinIO already stores the
+ * object with AES256. The bucket stays private either way.
+ */
+export const S3_REQUEST_CHECKSUMS = 'WHEN_REQUIRED' as const;
+
+/**
  * WHY: upload and signing can use different hosts, and each host needs its own client.
  * Path style follows that host, so MinIO and AWS are not mixed on one client.
  */
@@ -118,6 +125,7 @@ function photoClient(config: PhotoBucketConfig, endpoint: string): S3Client {
     region: config.region,
     endpoint,
     forcePathStyle: usesPathStyle(endpoint),
+    requestChecksumCalculation: S3_REQUEST_CHECKSUMS,
     credentials: {
       accessKeyId: config.accessKey,
       secretAccessKey: config.secretKey,

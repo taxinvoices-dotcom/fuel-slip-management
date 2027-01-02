@@ -1,0 +1,90 @@
+name: Load
+
+# WHY: the full 10 minute read and the 5 minute upload are a bill and a staging exercise.
+# They run only when a person starts this workflow. Pull requests use the short smoke job.
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: smoke or full
+        type: choice
+        options:
+          - full
+          - smoke
+        default: full
+
+jobs:
+  load:
+    name: load
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Refuse a production URL
+        env:
+          LOAD_BASE_URL: ${{ secrets.LOAD_BASE_URL }}
+        run: |
+          test -n "$LOAD_BASE_URL"
+          echo "$LOAD_BASE_URL" | grep -Eiq 'prod' && {
+            echo 'Refusing to run the load test because the URL contains prod or production.'
+            exit 1
+          }
+          exit 0
+
+      - name: Prepare staging fixtures
+        env:
+          LOAD_FINANCE_ACCOUNTS_JSON: ${{ secrets.LOAD_FINANCE_ACCOUNTS_JSON }}
+          LOAD_DRIVER_EMAILS_JSON: ${{ secrets.LOAD_DRIVER_EMAILS_JSON }}
+          LOAD_AMOUNTS_JSON: ${{ secrets.LOAD_AMOUNTS_JSON }}
+        run: |
+          mkdir -p tests/load/.generated tests/load/results
+          test -n "$LOAD_FINANCE_ACCOUNTS_JSON"
+          test -n "$LOAD_DRIVER_EMAILS_JSON"
+          test -n "$LOAD_AMOUNTS_JSON"
+          printf '%s\n' "$LOAD_FINANCE_ACCOUNTS_JSON" > tests/load/.generated/finance-accounts.json
+          printf '%s\n' "$LOAD_DRIVER_EMAILS_JSON" > tests/load/.generated/driver-emails.json
+          printf '%s\n' "$LOAD_AMOUNTS_JSON" > tests/load/.generated/amounts.json
+          npx tsx scripts/write-load-photo.ts
+          # WHY: grafana/k6 runs as the image user k6. The runner owns tests/load/results,
+          # and mode 755 stops that user from writing the summary and the console log.
+          chmod -R a+rwX tests/load/results
+
+      - name: Run k6
+        env:
+          LOAD_BASE_URL: ${{ secrets.LOAD_BASE_URL }}
+          LOAD_ORIGIN: ${{ secrets.LOAD_ORIGIN }}
+          LOAD_PASSWORD: ${{ secrets.LOAD_PASSWORD }}
+          LOAD_PROFILE: ${{ inputs.profile }}
+        run: |
+          docker run --rm --network host \
+            -v "$PWD:/work" -w /work \
+            -e LOAD_BASE_URL -e LOAD_ORIGIN -e LOAD_PASSWORD -e LOAD_PROFILE \
+            grafana/k6:0.57.0 run --summary-export tests/load/results/read-summary.json tests/load/read.js
+          docker run --rm --network host \
+            -v "$PWD:/work" -w /work \
+            -e LOAD_BASE_URL -e LOAD_ORIGIN -e LOAD_PASSWORD -e LOAD_PROFILE \
+            grafana/k6:0.57.0 run --summary-export tests/load/results/upload-summary.json \
+            --console-output tests/load/results/upload-keys.log \
+            tests/load/upload.js
+
+      - name: Upload k6 summaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-summaries
+          path: tests/load/results/
+          retention-days: 7
+          if-no-files-found: warn
