@@ -210,6 +210,10 @@ export async function createSlipViaApi(
 }
 
 export async function expireSessions(userId: string): Promise<void> {
+  // WHY: this delete does not go through the API, so the process cannot clear its session
+  // read cache. That cache may reuse the row for one second. A Send that follows at once
+  // can still save the slip, and the ended-session screen never appears. Waiting past that
+  // second makes the next request read the missing row.
   const pool = new pg.Pool({
     connectionString:
       process.env.DATABASE_URL ?? 'postgresql://fsms:fsms_dev_password@127.0.0.1:5432/fsms_e2e',
@@ -219,6 +223,9 @@ export async function expireSessions(userId: string): Promise<void> {
   } finally {
     await pool.end();
   }
+  await new Promise((resolveWait) => {
+    setTimeout(resolveWait, 1_100);
+  });
 }
 
 export async function photoRecord(

@@ -291,4 +291,9 @@ export async function recordPasswordChange(
     clearSessionReadCache();
     await insertAudit(client, 'password_changed', user, trail);
   });
+  // WHY: the session delete clears the read cache before the commit. A request that lands
+  // in that gap can load the old row and cache it again. After the commit, that copy would
+  // keep the other phone signed in for a second. Clearing again makes the next request
+  // read the missing row.
+  clearSessionReadCache();
 }
