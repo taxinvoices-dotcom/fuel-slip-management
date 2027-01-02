@@ -5,7 +5,14 @@ import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
   {
-    ignores: ['**/node_modules/**', '**/dist/**', 'coverage/**'],
+    ignores: [
+      '**/node_modules/**',
+      '**/dist/**',
+      'coverage/**',
+      'playwright-report/**',
+      'apps/web/e2e/.auth/**',
+      'apps/web/e2e/.generated/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -21,7 +28,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.{js,mjs,cjs}', 'apps/**/*.{mjs,cjs}', '*.{mjs,cjs}'],
+    files: [
+      'scripts/**/*.{js,mjs,cjs}',
+      'apps/**/*.{mjs,cjs}',
+      '*.{mjs,cjs}',
+      'apps/web/e2e/**/*.{ts,tsx}',
+      'apps/web/playwright.config.ts',
+    ],
     languageOptions: {
       // WHY: these files run in Node, before any browser exists. The recommended rules assume a page,
       // so process and console look undefined and the commit hook rejects a valid script.
@@ -29,6 +42,11 @@ export default tseslint.config(
       globals: {
         console: 'readonly',
         process: 'readonly',
+        Buffer: 'readonly',
+        URL: 'readonly',
+        fetch: 'readonly',
+        setTimeout: 'readonly',
+        crypto: 'readonly',
       },
     },
   },

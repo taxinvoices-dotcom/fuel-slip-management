@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { extname, relative, resolve, sep } from 'node:path';
 import type { Express, RequestHandler, Response } from 'express';
 import express from 'express';
 
@@ -92,6 +92,20 @@ export function fileInsideRoot(root: string, requestPath: string): string | unde
   return target;
 }
 
+/**
+ * WHY: a browser that navigates away aborts the download. Express reports that as an error.
+ * Turning it into a 500 makes the next page load fail its script or stylesheet preload.
+ */
+export function nextSendError(
+  error: Error & { code?: string },
+  next: (error?: unknown) => void,
+): void {
+  if (error.code === 'ECONNABORTED' || error.code === 'ECONNRESET') {
+    return;
+  }
+  next(error);
+}
+
 function applyCache(res: Response, filePath: string): void {
   const cache = cacheControlFor(filePath);
   if (cache !== undefined) {
@@ -141,10 +155,12 @@ function precompressed(root: string): RequestHandler {
     }
     res.setHeader('Content-Encoding', encoding);
     applyCache(res, original);
-    res.type(original);
+    // WHY: Express treats a value that contains a slash as the Content-Type itself. The
+    // full file path would then be sent as the type, and the browser would refuse the script.
+    res.type(extname(original));
     res.sendFile(compressed, (error) => {
       if (error) {
-        next(error);
+        nextSendError(error, next);
       }
     });
   };
@@ -191,7 +207,7 @@ function spaFallback(root: string): RequestHandler {
     applyCache(res, indexPath);
     res.sendFile(indexPath, (error) => {
       if (error) {
-        next(error);
+        nextSendError(error, next);
       }
     });
   };

@@ -1,6 +1,7 @@
 const LONG_SIDE_PX = 1600;
-const TARGET_BYTES = 1_000_000;
+const TARGET_BYTES = 180_000;
 const ORIGINAL_LIMIT_BYTES = 3_000_000;
+const QUALITIES = [0.8, 0.6, 0.45, 0.32, 0.22] as const;
 
 export class CompressImageError extends Error {
   constructor() {
@@ -11,11 +12,13 @@ export class CompressImageError extends Error {
 
 /**
  * WHY: a phone photo is often several megabytes and may be stored sideways. Scaling the
- * long side to 1600 px and writing JPEG keeps the slip readable and under the 3 MB cap.
- * createImageBitmap with from-image applies the camera orientation so the pump name is
- * not rotated. If the canvas path fails and the original is already under 3 MB, that
- * file is sent rather than blocking the driver. A larger original is refused so the
- * upload cannot bounce with 413 after the form is filled.
+ * long side to 1600 px and writing JPEG keeps the slip readable. Slow 4G is 400 kbps, and
+ * a 400 KB photo already uses most of a 10 second upload before the server answers. Further
+ * quality passes stop at 180 KB so the send still finishes inside that limit. createImageBitmap
+ * with from-image applies the camera orientation so the pump name is not rotated. If the
+ * canvas path fails and the original is already under 3 MB, that file is sent rather than
+ * blocking the driver. A larger original is refused so the upload cannot bounce with 413
+ * after the form is filled.
  */
 export async function compressImage(file: Blob): Promise<Blob> {
   let bitmap: ImageBitmap | undefined;
@@ -30,10 +33,7 @@ export async function compressImage(file: Blob): Promise<Blob> {
       throw new Error('canvas');
     }
     context.drawImage(bitmap, 0, 0, size.width, size.height);
-    let blob = await canvasToJpeg(canvas, 0.8);
-    if (blob !== null && blob.size > TARGET_BYTES) {
-      blob = await canvasToJpeg(canvas, 0.65);
-    }
+    const blob = await jpegUnderTarget(canvas);
     if (blob !== null && blob.size > 0) {
       return blob;
     }
@@ -65,6 +65,22 @@ export function scaledSize(width: number, height: number): { width: number; heig
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale)),
   };
+}
+
+/**
+ * WHY: one quality is not enough for a noisy pump photo. Each lower pass is tried only
+ * while the file is still over the Slow 4G budget. The last pass is kept even if it is
+ * still larger, because a readable slip beats refusing a photo the driver already took.
+ */
+async function jpegUnderTarget(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  let blob: Blob | null = null;
+  for (const quality of QUALITIES) {
+    blob = await canvasToJpeg(canvas, quality);
+    if (blob !== null && blob.size > 0 && blob.size <= TARGET_BYTES) {
+      return blob;
+    }
+  }
+  return blob;
 }
 
 function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {

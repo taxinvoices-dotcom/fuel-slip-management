@@ -14,6 +14,7 @@ This note says how to run each test type on a laptop and in CI.
 | Flaky check      | `npm run test:flaky-check`                             | The integration suite five times, shuffled                                                       |
 | Mutation         | `npm run test:mutation`                                | Stryker on money, totals, credit, and password                                                   |
 | Correctness      | `npm exec -w @fsms/api -- vitest run test/correctness` | 10,000-slip reconciliation, money properties, credit examples, time zones, and rejected rounding |
+| Browser journeys | `npm run test:e2e`                                     | Playwright on the compose stack: phones, laptop, offline, finance, admin, and axe                |
 
 Docker must be running for the API integration tests. The suite starts PostgreSQL 16 and MinIO once, then copies a migrated template database for each test file.
 
@@ -45,6 +46,8 @@ On this Windows laptop, Application Control blocks the Argon2 native addon. Run 
 The workflow installs, lints, typechecks, runs `npm test`, then runs `npm run test:mutation`. The API Vitest run uses `--sequence.shuffle`. Coverage thresholds fail the job. The mutation score must stay at or above 80%.
 
 A second job writes `docs/openapi.json` from the zod schemas, starts the API on the test database, and runs Schemathesis three times: a driver cookie, then a finance cookie, then an admin cookie. Stateful and negative generation are on. The job fails on a 5xx response, a body that does not match the documented schema, or a response slower than 2 seconds. `npm run openapi` writes the same file on a laptop. `GET /api/openapi.json` serves it whenever `NODE_ENV` is not `production`.
+
+A third job starts `docker compose -f docker-compose.yml -f docker-compose.e2e.yml`, installs Chromium and WebKit, and runs `npm run test:e2e`. The journeys use the database `fsms_e2e`, so the 500000-slip performance set on the laptop database stays out of the way. Each test creates its own users through the admin API. Trace, screenshot, and video are kept when a test fails. On a laptop, stop `npm run dev` first so port 3000 is free, then run the same command. On this Windows laptop, Application Control blocks the WebKit libraries `brotlidec.dll` and `libcurl.dll`, so the `iphone` project cannot launch here. Start the stack on Windows, then run that project in a Linux container with `FSMS_E2E_STACK_READY=1`. That flag stops the container from calling compose, because a compose bind from the container would mount an empty folder. Mount a Docker volume over `apps/web/test-results` and set `PLAYWRIGHT_OUTPUT_DIR` to that folder, because a trace write onto the Windows project folder can fail with a permission error. The CI job uses Linux and starts the stack itself.
 
 `npm run test:mutation` starts Postgres and MinIO once, then runs Stryker. Each mutant reuses that pair.
 

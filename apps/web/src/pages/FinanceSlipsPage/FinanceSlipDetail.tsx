@@ -88,8 +88,10 @@ export function FinanceSlipDetail({
 
   return (
     <article className="finance-slip-detail">
-      <SlipPhoto slipId={slipId} />
-      <SlipFields slip={detail.data} />
+      <div className="finance-slip-detail__review">
+        <SlipPhoto slipId={slipId} />
+        <SlipFields slip={detail.data} />
+      </div>
       <SlipActions
         slip={detail.data}
         vehicles={vehicles}

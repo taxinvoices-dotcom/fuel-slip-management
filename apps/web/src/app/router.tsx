@@ -102,6 +102,7 @@ export const routes = [
       { path: '/finance/slips', element: guarded(FinanceSlipsPage, ['finance', 'admin']) },
       { path: '/finance/slips/:id', element: guarded(FinanceSlipsPage, ['finance', 'admin']) },
       { path: '/finance/credit', element: guarded(FinanceCreditPage, ['finance', 'admin']) },
+      { path: '/admin', element: <Navigate to="/admin/users" replace /> },
       { path: '/admin/users', element: guarded(AdminUsersPage, ['admin']) },
       { path: '/admin/vehicles', element: guarded(AdminVehiclesPage, ['admin']) },
       { path: '/admin/audit', element: guarded(AdminAuditPage, ['admin']) },

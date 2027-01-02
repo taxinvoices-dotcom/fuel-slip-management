@@ -21,9 +21,14 @@ function sourceFiles(dir: string): string[] {
 
 describe('client bundle', () => {
   it('does not import spreadsheet or pdf libraries', () => {
-    const packageJson = readFileSync(join(webRoot, 'package.json'), 'utf8');
+    // WHY: the export journey parses the downloaded workbook with exceljs. That
+    // library must stay a dev dependency. A runtime dependency, or an import from
+    // src, would put the spreadsheet parser in the browser bundle.
+    const packageJson = JSON.parse(readFileSync(join(webRoot, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+    };
     for (const name of forbidden) {
-      expect(packageJson.includes(`"${name}"`)).toBe(false);
+      expect(packageJson.dependencies?.[name]).toBeUndefined();
     }
     for (const file of sourceFiles(join(webRoot, 'src'))) {
       if (file.endsWith(`${join('src', 'bundle.test.ts')}`)) {

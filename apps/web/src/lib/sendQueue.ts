@@ -1,5 +1,5 @@
 import { openDB, type IDBPDatabase } from 'idb';
-import { toApiError } from './api.ts';
+import { notifyApiError, toApiError } from './api.ts';
 import { parseRetryAfterSeconds, retryDelayMs, shouldRetryUpload } from './retry.ts';
 
 const DB_NAME = 'fsms-slip-queue';
@@ -54,10 +54,16 @@ export type QueueEvent =
   | { type: 'duplicate'; id: string; duplicate: DuplicateHint }
   | { type: 'failed'; id: string; message: string };
 
+type StoredQueueItem = Omit<QueueItem, 'photoBlob'> & {
+  photoBlob?: Blob;
+  photoBytes?: ArrayBuffer;
+  photoType?: string;
+};
+
 type SlipDb = {
   items: {
     key: string;
-    value: QueueItem;
+    value: StoredQueueItem;
   };
 };
 
@@ -97,20 +103,20 @@ export async function enqueueAndSend(input: {
     attempts: 0,
     state: 'pending',
   };
-  await db.put(STORE, item);
+  await putItem(db, item);
   emit({ type: 'changed' });
   await processQueue();
 }
 
 export async function listQueue(): Promise<QueueItem[]> {
   const db = await openQueue();
-  const items = await db.getAll(STORE);
+  const items = await readAll(db);
   return items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
 export async function getQueueItem(id: string): Promise<QueueItem | undefined> {
   const db = await openQueue();
-  return db.get(STORE, id);
+  return readItem(db, id);
 }
 
 export function queueProgress(): number {
@@ -148,14 +154,14 @@ export function stopSendQueue(): void {
 
 export async function retryQueueItem(id: string): Promise<void> {
   const db = await openQueue();
-  const item = await db.get(STORE, id);
+  const item = await readItem(db, id);
   if (!item || item.state === 'needs_confirm') {
     return;
   }
   item.state = 'pending';
   item.nextAttemptAt = Date.now();
   item.lastError = undefined;
-  await db.put(STORE, item);
+  await putItem(db, item);
   emit({ type: 'changed' });
   await processQueue();
 }
@@ -173,7 +179,7 @@ export async function discardQueueItem(id: string): Promise<void> {
  */
 export async function confirmDuplicateSend(id: string): Promise<void> {
   const db = await openQueue();
-  const item = await db.get(STORE, id);
+  const item = await readItem(db, id);
   if (!item) {
     return;
   }
@@ -181,7 +187,7 @@ export async function confirmDuplicateSend(id: string): Promise<void> {
   item.state = 'pending';
   item.duplicate = undefined;
   item.nextAttemptAt = Date.now();
-  await db.put(STORE, item);
+  await putItem(db, item);
   emit({ type: 'changed' });
   await processQueue();
 }
@@ -210,11 +216,11 @@ export function setSlipUploaderForTests(next: Uploader | undefined): void {
 
 async function recoverInterrupted(): Promise<void> {
   const db = await openQueue();
-  const items = await db.getAll(STORE);
+  const items = await readAll(db);
   for (const item of items) {
     if (item.state === 'sending') {
       item.state = 'pending';
-      await db.put(STORE, item);
+      await putItem(db, item);
     }
   }
 }
@@ -226,7 +232,7 @@ async function processQueue(): Promise<void> {
   processing = true;
   try {
     const db = await openQueue();
-    const items = await db.getAll(STORE);
+    const items = await readAll(db);
     const now = Date.now();
     const next = items
       .filter((item) => item.state === 'pending' || item.state === 'sending')
@@ -239,7 +245,7 @@ async function processQueue(): Promise<void> {
     }
     next.state = 'sending';
     next.attempts += 1;
-    await db.put(STORE, next);
+    await putItem(db, next);
     emit({ type: 'changed' });
     progress = 0;
     const outcome = await uploader(next, (ratio) => {
@@ -273,7 +279,7 @@ async function applyOutcome(item: QueueItem, outcome: UploadOutcome): Promise<vo
     item.state = 'needs_confirm';
     item.duplicate = outcome.duplicate;
     item.lastError = outcome.message;
-    await db.put(STORE, item);
+    await putItem(db, item);
     emit({ type: 'duplicate', id: item.id, duplicate: outcome.duplicate });
     emit({ type: 'changed' });
     return;
@@ -281,7 +287,7 @@ async function applyOutcome(item: QueueItem, outcome: UploadOutcome): Promise<vo
   if (outcome.kind === 'failed' || !shouldRetryUpload(outcome.status)) {
     item.state = 'failed';
     item.lastError = outcome.message;
-    await db.put(STORE, item);
+    await putItem(db, item);
     emit({ type: 'failed', id: item.id, message: outcome.message });
     emit({ type: 'changed' });
     return;
@@ -289,7 +295,7 @@ async function applyOutcome(item: QueueItem, outcome: UploadOutcome): Promise<vo
   item.state = 'pending';
   item.lastError = outcome.message;
   item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, outcome.retryAfterSeconds);
-  await db.put(STORE, item);
+  await putItem(db, item);
   emit({ type: 'queued', id: item.id });
   emit({ type: 'changed' });
 }
@@ -353,6 +359,100 @@ function openQueue(): Promise<IDBPDatabase<SlipDb>> {
     },
   });
   return dbPromise;
+}
+
+/**
+ * WHY: this WebKit build refuses to clone a Blob into IndexedDB, and the offline slip
+ * then never reaches the phone. The jsdom Blob also has no arrayBuffer method. FileReader
+ * returns bytes in both places. A row written by the earlier Blob shape is still read,
+ * so a slip already waiting on Chromium can still send.
+ */
+async function putItem(db: IDBPDatabase<SlipDb>, item: QueueItem): Promise<void> {
+  const photoBytes = await readPhotoBytes(item.photoBlob);
+  const stored: StoredQueueItem = {
+    id: item.id,
+    fields: item.fields,
+    createdAt: item.createdAt,
+    attempts: item.attempts,
+    state: item.state,
+    photoBytes,
+    photoType: item.photoBlob.type || 'image/jpeg',
+  };
+  if (item.lastError !== undefined) {
+    stored.lastError = item.lastError;
+  }
+  if (item.duplicate !== undefined) {
+    stored.duplicate = item.duplicate;
+  }
+  if (item.nextAttemptAt !== undefined) {
+    stored.nextAttemptAt = item.nextAttemptAt;
+  }
+  await db.put(STORE, stored);
+}
+
+/**
+ * WHY: callers upload a Blob. The store keeps bytes, so every read rebuilds that Blob
+ * before the queue or the slip list sees the row.
+ */
+async function readItem(db: IDBPDatabase<SlipDb>, id: string): Promise<QueueItem | undefined> {
+  const stored = await db.get(STORE, id);
+  return stored ? decodeItem(stored) : undefined;
+}
+
+/**
+ * WHY: the queue and the waiting list both need every saved slip. Decoding here keeps
+ * the byte format in one place.
+ */
+async function readAll(db: IDBPDatabase<SlipDb>): Promise<QueueItem[]> {
+  const stored = await db.getAll(STORE);
+  return stored.map((item) => decodeItem(item));
+}
+
+/**
+ * WHY: a phone that queued a slip before this change still has a Blob in the row.
+ * Reading that Blob keeps the waiting slip sendable on browsers that stored it.
+ */
+/**
+ * WHY: jsdom and some phones cannot call Blob.arrayBuffer. FileReader is the read path
+ * the submit draft already uses for the same photo.
+ */
+function readPhotoBytes(photo: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+        return;
+      }
+      reject(new Error('The photo could not be read.'));
+    };
+    reader.onerror = () => {
+      reject(reader.error ?? new Error('The photo could not be read.'));
+    };
+    reader.readAsArrayBuffer(photo);
+  });
+}
+
+function decodeItem(stored: StoredQueueItem): QueueItem {
+  const photoBlob = stored.photoBytes
+    ? new Blob([stored.photoBytes], { type: stored.photoType || 'image/jpeg' })
+    : stored.photoBlob instanceof Blob
+      ? stored.photoBlob
+      : undefined;
+  if (!photoBlob) {
+    throw new Error('The saved slip has no photo.');
+  }
+  return {
+    id: stored.id,
+    photoBlob,
+    fields: stored.fields,
+    createdAt: stored.createdAt,
+    attempts: stored.attempts,
+    state: stored.state,
+    lastError: stored.lastError,
+    duplicate: stored.duplicate,
+    nextAttemptAt: stored.nextAttemptAt,
+  };
 }
 
 function deleteQueueDatabase(): Promise<void> {
@@ -438,6 +538,9 @@ function outcomeFromResponse(
   }
   const retryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader);
   const error = toApiError(status, body, retryAfterSeconds);
+  if (status === 401) {
+    notifyApiError(error, '/api/slips');
+  }
   if (status === 409 && error.code === 'LIKELY_DUPLICATE') {
     const duplicate = readDuplicate(body);
     return {

@@ -61,6 +61,9 @@ describe('authenticator enrolment', () => {
           }
           res.status(200).json({ ok: true });
         });
+        expressApp.get('/assets/challenge.css', (_req, res) => {
+          res.type('css').send('.mfa-challenge-form{display:grid}');
+        });
       },
     });
   }, 180_000);
@@ -152,6 +155,11 @@ describe('authenticator enrolment', () => {
     const challengeRequired = await financeAgent.get('/api/finance/ping');
     expect(challengeRequired.status).toBe(403);
     expect(challengeRequired.body.error.code).toBe('MFA_CHALLENGE_REQUIRED');
+    // WHY: the challenge screen cannot load its stylesheet if this check treats every path
+    // as an API call. The password step has already set the session cookie.
+    const stylesheet = await financeAgent.get('/assets/challenge.css');
+    expect(stylesheet.status).toBe(200);
+    expect(stylesheet.headers['content-type']).toMatch(/^text\/css/);
 
     const backupCodes = verified.body.backupCodes as string[];
     const firstBackup = backupCodes[0] ?? '';

@@ -34,7 +34,12 @@ declare module 'express-session' {
   }
 }
 
-type SessionStore = session.Store & { close: () => void };
+type SessionStore = session.Store & {
+  close: () => void;
+  wasDestroyed: (sid: string) => boolean;
+};
+
+const DESTROYED_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function sessionCookie(settings: SessionSettings): {
   name: string;
@@ -76,12 +81,228 @@ export function sessionCookie(settings: SessionSettings): {
  */
 export function createSessionStore(pool: Pool): SessionStore {
   const PgStore = connectPgSimple(session);
-  return new PgStore({
+  const inner = new PgStore({
     pool,
     tableName: 'session',
     createTableIfMissing: false,
     pruneSessionInterval: PRUNE_INTERVAL_SECONDS,
   });
+  return guardSessionStore(inner, pool);
+}
+
+/**
+ * WHY: a request that started before sign-out still holds the old session in memory. When it
+ * finishes, the store would write that row again and the browser would receive the old
+ * cookie. A finance poll could then replace a driver who signed in on the same phone.
+ * Remembering the destroyed id makes that late write a no-op.
+ */
+function guardSessionStore(inner: session.Store & { close: () => void }, pool: Pool): SessionStore {
+  const destroyed = new Map<string, number>();
+  const loaded = new Set<string>();
+
+  function remember(sid: string): void {
+    destroyed.set(sid, Date.now() + DESTROYED_SESSION_TTL_MS);
+  }
+
+  function wasDestroyed(sid: string): boolean {
+    const until = destroyed.get(sid);
+    if (until === undefined) {
+      return false;
+    }
+    if (until <= Date.now()) {
+      destroyed.delete(sid);
+      return false;
+    }
+    return true;
+  }
+
+  const read = inner.get.bind(inner);
+  const remove = inner.destroy.bind(inner);
+  const refresh = inner.touch?.bind(inner);
+  inner.get = (sid, callback) => {
+    if (wasDestroyed(sid)) {
+      callback(null, null);
+      return;
+    }
+    read(sid, (error, sess) => {
+      if (!error && sess) {
+        loaded.add(sid);
+      }
+      callback(error, sess);
+    });
+  };
+  inner.set = (sid, sess, callback) => {
+    if (wasDestroyed(sid)) {
+      callback?.(null);
+      return;
+    }
+    // WHY: another API process can delete the row while this request is still open.
+    // Inserting it again would sign the previous person back in. A new login uses a new
+    // id, so a missing row for an id this process already loaded is a deleted session.
+    // The row is locked for the read and the write together. A separate read can see
+    // mfaVerified false, and the authenticator save can land before this write, which
+    // would put the unverified copy back.
+    void writeGuardedSession(pool, sid, sess, loaded, wasDestroyed).then(
+      () => {
+        callback?.(null);
+      },
+      (error: unknown) => {
+        callback?.(error instanceof Error ? error : new Error('The session could not be saved.'));
+      },
+    );
+  };
+  inner.destroy = (sid, callback?: (error?: unknown) => void) => {
+    remember(sid);
+    loaded.delete(sid);
+    remove(sid, callback);
+  };
+  inner.touch = (sid, sess, callback?: (error?: unknown) => void) => {
+    if (wasDestroyed(sid)) {
+      callback?.();
+      return;
+    }
+    if (refresh) {
+      refresh(sid, sess, callback);
+      return;
+    }
+    callback?.();
+  };
+  return Object.assign(inner, { wasDestroyed });
+}
+
+/**
+ * WHY: the lock covers the read and the write. Without it, a file request can read the
+ * session before the authenticator code is saved and then write that older copy back.
+ */
+async function writeGuardedSession(
+  pool: Pool,
+  sid: string,
+  sess: session.SessionData,
+  loaded: Set<string>,
+  wasDestroyed: (sid: string) => boolean,
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // WHY: the row is locked by id alone. The database clock can disagree with a frozen
+    // test clock, and an expiry filter would then skip the write and leave the old session.
+    const current = await client.query<{ sess: session.SessionData }>(
+      `SELECT sess FROM "session" WHERE sid = $1 FOR UPDATE`,
+      [sid],
+    );
+    if (wasDestroyed(sid)) {
+      await client.query('ROLLBACK');
+      return;
+    }
+    const existing = readStoredSession(current.rows[0]?.sess);
+    if (!existing && loaded.has(sid)) {
+      await client.query('ROLLBACK');
+      return;
+    }
+    const next = keepAcceptedAuthenticator(existing, sess);
+    await client.query(
+      `INSERT INTO "session" (sid, sess, expire)
+       VALUES ($1, $2::json, to_timestamp($3))
+       ON CONFLICT (sid) DO UPDATE SET sess = EXCLUDED.sess, expire = EXCLUDED.expire`,
+      [sid, JSON.stringify(next), sessionExpireSeconds(next)],
+    );
+    await client.query('COMMIT');
+    loaded.add(sid);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * WHY: the cookie expiry is the lifetime the store already writes. A session with no
+ * expiry uses one day, which is the store default when the cookie has no date.
+ */
+/**
+ * WHY: the driver returns a json column as an object, and some clients return the same
+ * column as text. Reading either shape keeps the authenticator flag visible to the merge.
+ */
+function readStoredSession(value: unknown): session.SessionData | undefined {
+  if (typeof value === 'string') {
+    return JSON.parse(value) as session.SessionData;
+  }
+  if (typeof value === 'object' && value !== null) {
+    return value as session.SessionData;
+  }
+  return undefined;
+}
+
+function sessionExpireSeconds(sess: session.SessionData): number {
+  const expires = sess.cookie.expires;
+  if (expires) {
+    return Math.ceil(new Date(expires).valueOf() / 1000);
+  }
+  return Math.ceil(Date.now() / 1000 + 24 * 60 * 60);
+}
+
+/**
+ * WHY: a page load asks for many files at once, and each request saves the session it
+ * loaded. A file request that started before the authenticator code still holds
+ * mfaVerified false. Writing that copy after the code was accepted would refuse the
+ * finance page and ask for the code again. The same session never un-verifies itself,
+ * so a stored true stays true.
+ */
+function keepAcceptedAuthenticator(
+  existing: session.SessionData | null | undefined,
+  incoming: session.SessionData,
+): session.SessionData {
+  const saved = existing?.user;
+  const next = incoming.user;
+  if (!saved?.mfaVerified || !next || saved.id !== next.id || next.mfaVerified) {
+    return incoming;
+  }
+  return {
+    ...incoming,
+    user: { ...next, mfaVerified: true },
+  };
+}
+
+/**
+ * WHY: a late response must not put the destroyed session cookie back on the phone. The
+ * clear-cookie header from sign-out stays, because that header is what removes the old id.
+ */
+function dropRevivedSessionCookie(
+  res: {
+    headersSent: boolean;
+    getHeader: (name: string) => unknown;
+    setHeader: (name: string, value: string[]) => void;
+    removeHeader: (name: string) => void;
+  },
+  cookieName: string,
+  loadedId: string,
+  currentId: string,
+  wasDestroyed: (sid: string) => boolean,
+): void {
+  if (!wasDestroyed(loadedId) || currentId !== loadedId) {
+    return;
+  }
+  // WHY: a streamed file sends its headers before the body finishes. Changing Set-Cookie
+  // after that throws and stops the API. The store already refuses to revive the row.
+  if (res.headersSent) {
+    return;
+  }
+  const header = res.getHeader('Set-Cookie');
+  if (header === undefined) {
+    return;
+  }
+  const cookies = (Array.isArray(header) ? header : [String(header)]).filter((cookie) => {
+    if (!cookie.startsWith(`${cookieName}=`)) {
+      return true;
+    }
+    return /(?:^|;\s*)(?:Max-Age=0\b|Expires=Thu, 01 Jan 1970)/i.test(cookie);
+  });
+  if (cookies.length === 0) {
+    res.removeHeader('Set-Cookie');
+    return;
+  }
+  res.setHeader('Set-Cookie', cookies);
 }
 
 /**
@@ -89,9 +310,9 @@ export function createSessionStore(pool: Pool): SessionStore {
  * would write a row even when nobody is signed in. saveUninitialized is off so a visit that
  * never signs in does not create a session row.
  */
-export function sessionMiddleware(store: session.Store, settings: SessionSettings): RequestHandler {
+export function sessionMiddleware(store: SessionStore, settings: SessionSettings): RequestHandler {
   const cookie = sessionCookie(settings);
-  return session({
+  const attached = session({
     store,
     secret: settings.sessionSecret,
     resave: false,
@@ -100,6 +321,21 @@ export function sessionMiddleware(store: session.Store, settings: SessionSetting
     rolling: cookie.rolling,
     cookie: cookie.cookie,
   });
+  return (req, res, next) => {
+    attached(req, res, (error?: unknown) => {
+      if (error) {
+        next(error);
+        return;
+      }
+      const loadedId = req.sessionID;
+      const end = res.end.bind(res);
+      res.end = ((...args: Parameters<typeof res.end>) => {
+        dropRevivedSessionCookie(res, cookie.name, loadedId, req.sessionID, store.wasDestroyed);
+        return end(...args);
+      }) as typeof res.end;
+      next();
+    });
+  };
 }
 
 /**

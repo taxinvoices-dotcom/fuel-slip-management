@@ -34,6 +34,9 @@ describe('sessions', () => {
   let pool: Pool;
   let app: Express;
   let closeStore: (() => void) | undefined;
+  let holdRelease: Promise<void> = Promise.resolve();
+  let releaseHold: (() => void) | undefined;
+  let holdStarted: (() => void) | undefined;
   const clock = { now: Date.now() };
 
   beforeAll(async () => {
@@ -70,6 +73,38 @@ describe('sessions', () => {
         return;
       }
       res.json(req.session.user);
+    });
+    app.post('/verify-mfa', (req, res) => {
+      if (!req.session.user) {
+        res.status(401).end();
+        return;
+      }
+      req.session.user = { ...req.session.user, mfaVerified: true };
+      res.status(204).end();
+    });
+    app.post('/logout', (req, res, next) => {
+      req.session.destroy((error) => {
+        if (error) {
+          next(error);
+          return;
+        }
+        res.status(204).end();
+      });
+    });
+    app.get('/stream', (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      holdStarted?.();
+      const release = holdRelease;
+      void release.then(() => {
+        res.end('ok');
+      });
+    });
+    app.get('/hold', (req, res) => {
+      holdStarted?.();
+      const release = holdRelease;
+      void release.then(() => {
+        res.json({ id: req.session.user?.id ?? null });
+      });
     });
   }, 180_000);
 
@@ -159,6 +194,78 @@ describe('sessions', () => {
     expect(driverMe.status).toBe(401);
   });
 
+  it('does not let a request that started before sign-out restore the old session', async () => {
+    holdRelease = new Promise((resolve) => {
+      releaseHold = resolve;
+    });
+    const finance = await request(app).post('/login/finance');
+    const financeCookie = cookieHeader(finance.headers['set-cookie']);
+    const started = new Promise<void>((resolve) => {
+      holdStarted = resolve;
+    });
+    const heldDone = request(app)
+      .get('/hold')
+      .set('Cookie', financeCookie)
+      .then((response) => response);
+    await started;
+    await request(app).post('/logout').set('Cookie', financeCookie);
+    const driver = await request(app).post('/login/driver').set('Cookie', financeCookie);
+    releaseHold?.();
+    await heldDone;
+    const me = await request(app)
+      .get('/me')
+      .set('Cookie', cookieHeader(driver.headers['set-cookie']));
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ id: USER_ID, role: 'driver', mfaVerified: false });
+    const stale = await request(app).get('/me').set('Cookie', financeCookie);
+    expect(stale.status).toBe(401);
+  });
+
+  it('keeps serving after a streamed response finishes on a session that was signed out', async () => {
+    holdRelease = new Promise((resolve) => {
+      releaseHold = resolve;
+    });
+    const driver = await request(app).post('/login/driver');
+    const cookie = cookieHeader(driver.headers['set-cookie']);
+    const started = new Promise<void>((resolve) => {
+      holdStarted = resolve;
+    });
+    const streamed = request(app)
+      .get('/stream')
+      .set('Cookie', cookie)
+      .then((response) => response);
+    await started;
+    await request(app).post('/logout').set('Cookie', cookie);
+    releaseHold?.();
+    const response = await streamed;
+    expect(response.status).toBe(200);
+    const again = await request(app).post('/login/driver');
+    expect(again.status).toBe(200);
+  });
+
+  it('does not let a request that started before the authenticator code clear the verified session', async () => {
+    holdRelease = new Promise((resolve) => {
+      releaseHold = resolve;
+    });
+    const finance = await request(app).post('/login/finance');
+    const cookie = cookieHeader(finance.headers['set-cookie']);
+    const started = new Promise<void>((resolve) => {
+      holdStarted = resolve;
+    });
+    const heldDone = request(app)
+      .get('/hold')
+      .set('Cookie', cookie)
+      .then((response) => response);
+    await started;
+    const verified = await request(app).post('/verify-mfa').set('Cookie', cookie);
+    expect(verified.status).toBe(204);
+    releaseHold?.();
+    await heldDone;
+    const me = await request(app).get('/me').set('Cookie', cookie);
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ id: USER_ID, role: 'finance', mfaVerified: true });
+  });
+
   it('deletes every active session for one user', async () => {
     const first = request.agent(app);
     const second = request.agent(app);
@@ -179,3 +286,8 @@ describe('sessions', () => {
     expect((await second.get('/me')).status).toBe(200);
   });
 });
+
+function cookieHeader(setCookie: string[] | string | undefined): string {
+  const value = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+  return value?.split(';')[0] ?? '';
+}

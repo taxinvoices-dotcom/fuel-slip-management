@@ -23,10 +23,12 @@ export function DailyTotalsChart({ points }: { points: DailyTotal[] }) {
   return (
     <figure className="daily-chart">
       <figcaption>Daily totals for the last 30 days</figcaption>
+      {/* WHY: each bar is a button. role=img would hide those buttons from assistive
+          technology and axe reports the nesting as a serious fault. */}
       <svg
         className="daily-chart__svg"
         viewBox="0 0 300 140"
-        role="img"
+        role="group"
         aria-label="Bar chart of daily fuel totals"
       >
         {points.map((point, index) => {

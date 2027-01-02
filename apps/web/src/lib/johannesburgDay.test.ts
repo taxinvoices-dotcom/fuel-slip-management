@@ -11,6 +11,7 @@ import {
 describe('johannesburg day', () => {
   it('reads the calendar day in Africa/Johannesburg', () => {
     expect(johannesburgToday(new Date('2026-12-22T22:30:00.000Z'))).toBe('2026-12-23');
+    expect(johannesburgToday(new Date('2026-12-22T22:30:00.000Z'))).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it('shifts a date across a month boundary', () => {

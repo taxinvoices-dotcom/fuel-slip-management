@@ -86,7 +86,7 @@ function start(): void {
     logger,
     security: {
       appOrigin: configuredOrigin(config.appOrigin),
-      photoStorageOrigin: configuredOrigin(config.s3.endpoint),
+      photoStorageOrigin: configuredOrigin(config.s3.publicEndpoint),
     },
     captureException: (error) => {
       captureSentry(error);
@@ -103,7 +103,10 @@ function start(): void {
     eventLoopDelayMs: eventLoop.meanMs,
     // WHY: production serves the built web app from this process so the browser has one origin.
     // Development uses Vite, and a missing dist must not turn an API 404 into HTML.
-    webRoot: config.nodeEnv === 'production' && existsSync(webDist) ? webDist : undefined,
+    webRoot:
+      (config.nodeEnv === 'production' || process.env.SERVE_WEB === '1') && existsSync(webDist)
+        ? webDist
+        : undefined,
     nodeEnv: config.nodeEnv,
     metricsToken: config.metricsToken,
     rateLimits: rateLimitsFromEnv(),

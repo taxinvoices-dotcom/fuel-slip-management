@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSendQueueForTests, setSlipUploaderForTests } from '../../lib/sendQueue.ts';
+import { clearSubmitDraft } from '../../lib/submitDraft.ts';
 import { SubmitPage } from './SubmitPage.tsx';
 
 vi.mock('../../lib/compressImage.ts', () => ({
@@ -10,6 +11,8 @@ vi.mock('../../lib/compressImage.ts', () => ({
 
 beforeEach(async () => {
   localStorage.clear();
+  sessionStorage.clear();
+  await clearSubmitDraft();
   await resetSendQueueForTests();
   vi.stubGlobal(
     'fetch',
@@ -37,6 +40,7 @@ afterEach(async () => {
 });
 
 async function choosePhoto() {
+  await screen.findByText('Take a photo of the slip before you continue.');
   const input = document.querySelector('input[capture="environment"]');
   if (!(input instanceof HTMLInputElement)) {
     throw new Error('camera input missing');
@@ -47,6 +51,11 @@ async function choosePhoto() {
 }
 
 describe('submit page', () => {
+  it('asks for a photo in plain words before the amount step', async () => {
+    render(<SubmitPage />);
+    expect(await screen.findByText('Take a photo of the slip before you continue.')).toBeTruthy();
+  });
+
   it('asks for the amount in plain words when Send is tapped too early', async () => {
     render(<SubmitPage />);
     await choosePhoto();
@@ -58,7 +67,7 @@ describe('submit page', () => {
 
   it('shows the five help steps on the send screen', async () => {
     render(<SubmitPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Help' }));
     expect(screen.getByText('Take a photo of the slip.')).toBeTruthy();
     expect(screen.getByText('Tap Next.')).toBeTruthy();
     expect(screen.getByText('Type the amount in rand.')).toBeTruthy();
@@ -93,6 +102,30 @@ describe('submit page', () => {
     ).toBeTruthy();
   });
 
+  it('shows Sent when a queued slip is stored on the next try', async () => {
+    let calls = 0;
+    setSlipUploaderForTests(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { kind: 'retry', status: 503, message: 'Busy' };
+      }
+      return { kind: 'sent' };
+    });
+    render(<SubmitPage />);
+    await choosePhoto();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(await screen.findByLabelText('Amount'), { target: { value: '850.50' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Diesel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send slip' }));
+    expect(
+      await screen.findByText('Saved on your phone. It will send when you have signal.'),
+    ).toBeTruthy();
+    // WHY: the first retry waits about two seconds. The queued screen has to stay
+    // subscribed, or this confirmation never replaces the saved-on-phone message.
+    expect(await screen.findByRole('heading', { name: 'Sent' }, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByText('Sent. The slip was saved.')).toBeTruthy();
+  });
+
   it('ignores a second Send tap while the first upload is still running', async () => {
     let calls = 0;
     let release: (() => void) | undefined;
@@ -118,5 +151,18 @@ describe('submit page', () => {
     });
     release?.();
     expect(await screen.findByRole('heading', { name: 'Sent' })).toBeTruthy();
+  });
+
+  it('puts the half-filled slip back after the screen opens again', async () => {
+    render(<SubmitPage />);
+    await choosePhoto();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(await screen.findByLabelText('Amount'), { target: { value: '850.50' } });
+    await waitFor(() => {
+      expect(sessionStorage.getItem('fsms.submitDraft')).toContain('850.50');
+    });
+    cleanup();
+    render(<SubmitPage />);
+    expect(await screen.findByDisplayValue('850.50')).toBeTruthy();
   });
 });
